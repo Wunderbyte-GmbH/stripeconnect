@@ -1,0 +1,19 @@
+name: Moodle Plugin CI
+
+on: [push, pull_request]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    uses: Wunderbyte-GmbH/catalyst-moodle-workflows/.github/workflows/ci.yml@main
+    with:
+      # Connect logic builds on the Wunderbyte paygw_stripe fork (SDK, API version, keys).
+      extra_plugin_runners: |
+        moodle-plugin-ci add-plugin --branch master Wunderbyte-GmbH/moodle-paygw_stripe
+
+      disable_release: true
+      codechecker_max_warnings: 0
+      enable_phpmd: true
