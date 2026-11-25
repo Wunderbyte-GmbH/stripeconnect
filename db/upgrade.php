@@ -1,0 +1,76 @@
+<?php
+// This file is part of Moodle - https://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <https://www.gnu.org/licenses/>.
+
+/**
+ * Upgrade steps for local_stripeconnect.
+ *
+ * @package    local_stripeconnect
+ * @copyright  2026 Wunderbyte GmbH
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+/**
+ * Upgrades local_stripeconnect.
+ *
+ * @param int $oldversion Version installed before the upgrade.
+ * @return bool
+ */
+function xmldb_local_stripeconnect_upgrade($oldversion) {
+    global $DB;
+    $dbman = $DB->get_manager();
+
+    if ($oldversion < 2026112500) {
+        // Define table local_stripeconnect_payment to be created.
+        $table = new xmldb_table('local_stripeconnect_payment');
+
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('paymentaccountid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('component', XMLDB_TYPE_CHAR, '100', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('paymentarea', XMLDB_TYPE_CHAR, '50', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('itemid', XMLDB_TYPE_CHAR, '100', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('paymentid', XMLDB_TYPE_INTEGER, '10', null, null, null, null);
+        $table->add_field('checkoutsessionid', XMLDB_TYPE_CHAR, '255', null, null, null, null);
+        $table->add_field('paymentintentid', XMLDB_TYPE_CHAR, '255', null, null, null, null);
+        $table->add_field('chargeid', XMLDB_TYPE_CHAR, '255', null, null, null, null);
+        $table->add_field('transferid', XMLDB_TYPE_CHAR, '255', null, null, null, null);
+        $table->add_field('applicationfeeid', XMLDB_TYPE_CHAR, '255', null, null, null, null);
+        $table->add_field('applicationfeeamount', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('mode', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('connectedaccount', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('livemode', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('amount', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('currency', XMLDB_TYPE_CHAR, '3', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('status', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, 'open');
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('paymentaccountid', XMLDB_KEY_FOREIGN, ['paymentaccountid'], 'payment_accounts', ['id']);
+        $table->add_key('paymentid', XMLDB_KEY_FOREIGN, ['paymentid'], 'payments', ['id']);
+
+        $table->add_index('checkoutsessionid', XMLDB_INDEX_NOTUNIQUE, ['checkoutsessionid']);
+        $table->add_index('paymentintentid', XMLDB_INDEX_NOTUNIQUE, ['paymentintentid']);
+        $table->add_index('componentareaitem', XMLDB_INDEX_NOTUNIQUE, ['component', 'paymentarea', 'itemid']);
+
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        upgrade_plugin_savepoint(true, 2026112500, 'local', 'stripeconnect');
+    }
+
+    return true;
+}

@@ -24,14 +24,17 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+$string['error_checkoutunavailable'] = 'Die Bezahlung dieses Angebots ist derzeit nicht möglich. Bitte versuchen Sie es später erneut oder wenden Sie sich an den Anbieter.';
+$string['error_connectedaccountunavailable'] = 'Das Stripe-Konto {$a} konnte nicht geprüft werden. Bitte später erneut versuchen.';
 $string['error_expressaccountalreadyset'] = 'Das Stripe-Express-Konto des Zahlungskontos {$a} ist bereits gesetzt. Es kann nur mit ausdrücklicher Bestätigung ersetzt werden.';
 $string['error_expressaccountinuse'] = 'Das Stripe-Konto {$a} ist bereits einem anderen Zahlungskonto zugeordnet.';
 $string['error_invalidaccountid'] = 'Ungültige Stripe-Konto-ID: {$a}';
 $string['error_invalidmode'] = 'Ungültiger Stripe-Connect-Modus: {$a}';
 $string['error_invalidpaymentaccount'] = 'Das Zahlungskonto {$a} existiert nicht.';
 $string['error_nostripegateway'] = 'Das Zahlungskonto {$a} hat kein konfiguriertes Stripe-Gateway.';
+$string['event_checkoutrefused'] = 'Stripe-Connect-Checkout abgelehnt';
 $string['mode_express'] = 'Stripe Connect Express';
 $string['mode_platform'] = 'Plattformkonto (ohne Stripe Connect)';
 $string['mode_standard'] = 'Stripe Connect Standard (eigenes Stripe-Konto)';
 $string['pluginname'] = 'Stripe Connect';
-$string['privacy:metadata'] = 'Das Stripe-Connect-Plugin speichert nur Stripe-Konto-IDs von Zahlungskonten und keine personenbezogenen Daten.';
+$string['privacy:metadata'] = 'Das Stripe-Connect-Plugin speichert Stripe-Konto-IDs von Zahlungskonten und technische Zahlungsreferenzen (Beträge, Stripe-IDs), aber keine personenbezogenen Daten.';

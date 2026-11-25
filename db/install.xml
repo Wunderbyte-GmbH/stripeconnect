@@ -22,5 +22,39 @@
         <INDEX NAME="expressaccount" UNIQUE="true" FIELDS="expressaccount"/>
       </INDEXES>
     </TABLE>
+    <TABLE NAME="local_stripeconnect_payment" COMMENT="One row per Stripe Connect checkout (mode express)">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="paymentaccountid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="Core payment account"/>
+        <FIELD NAME="component" TYPE="char" LENGTH="100" NOTNULL="true" SEQUENCE="false" COMMENT="Component of the payable"/>
+        <FIELD NAME="paymentarea" TYPE="char" LENGTH="50" NOTNULL="true" SEQUENCE="false" COMMENT="Payment area of the payable"/>
+        <FIELD NAME="itemid" TYPE="char" LENGTH="100" NOTNULL="true" SEQUENCE="false" COMMENT="Item id of the payable (cart identifier for local_shopping_cart)"/>
+        <FIELD NAME="paymentid" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false" COMMENT="Core payment, set on delivery"/>
+        <FIELD NAME="checkoutsessionid" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Stripe Checkout Session id (cs_...), set by the webhook"/>
+        <FIELD NAME="paymentintentid" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Stripe PaymentIntent id (pi_...)"/>
+        <FIELD NAME="chargeid" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Stripe Charge id (ch_/py_...)"/>
+        <FIELD NAME="transferid" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Stripe Transfer id (tr_...) of the destination charge"/>
+        <FIELD NAME="applicationfeeid" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Stripe application fee id (fee_...)"/>
+        <FIELD NAME="applicationfeeamount" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Application fee in cents; requested at checkout, confirmed by the webhook"/>
+        <FIELD NAME="mode" TYPE="char" LENGTH="20" NOTNULL="true" SEQUENCE="false" COMMENT="Connect mode at time of payment"/>
+        <FIELD NAME="connectedaccount" TYPE="char" LENGTH="255" NOTNULL="true" SEQUENCE="false" COMMENT="Connected account (acct_...) at time of payment"/>
+        <FIELD NAME="livemode" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="1 if created with a live key"/>
+        <FIELD NAME="amount" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="Charged amount in cents"/>
+        <FIELD NAME="currency" TYPE="char" LENGTH="3" NOTNULL="true" SEQUENCE="false" COMMENT="ISO currency code, upper case"/>
+        <FIELD NAME="status" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="open" SEQUENCE="false" COMMENT="open, succeeded, failed, expired, refunded, partially_refunded, disputed"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="paymentaccountid" TYPE="foreign" FIELDS="paymentaccountid" REFTABLE="payment_accounts" REFFIELDS="id"/>
+        <KEY NAME="paymentid" TYPE="foreign" FIELDS="paymentid" REFTABLE="payments" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="checkoutsessionid" UNIQUE="false" FIELDS="checkoutsessionid"/>
+        <INDEX NAME="paymentintentid" UNIQUE="false" FIELDS="paymentintentid"/>
+        <INDEX NAME="componentareaitem" UNIQUE="false" FIELDS="component, paymentarea, itemid"/>
+      </INDEXES>
+    </TABLE>
   </TABLES>
 </XMLDB>

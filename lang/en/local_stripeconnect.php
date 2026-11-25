@@ -24,14 +24,17 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+$string['error_checkoutunavailable'] = 'Payment for this offer is currently not possible. Please try again later or contact the provider.';
+$string['error_connectedaccountunavailable'] = 'The Stripe account {$a} could not be checked. Please try again later.';
 $string['error_expressaccountalreadyset'] = 'The Stripe Express account of payment account {$a} is already set. It can only be replaced with an explicit confirmation.';
 $string['error_expressaccountinuse'] = 'The Stripe account {$a} is already assigned to another payment account.';
 $string['error_invalidaccountid'] = 'Invalid Stripe account id: {$a}';
 $string['error_invalidmode'] = 'Invalid Stripe Connect mode: {$a}';
 $string['error_invalidpaymentaccount'] = 'Payment account {$a} does not exist.';
 $string['error_nostripegateway'] = 'Payment account {$a} has no configured Stripe gateway.';
+$string['event_checkoutrefused'] = 'Stripe Connect checkout refused';
 $string['mode_express'] = 'Stripe Connect Express';
 $string['mode_platform'] = 'Platform account (no Stripe Connect)';
 $string['mode_standard'] = 'Stripe Connect Standard (own Stripe account)';
 $string['pluginname'] = 'Stripe Connect';
-$string['privacy:metadata'] = 'The Stripe Connect plugin stores Stripe account ids of payment accounts only and no personal data.';
+$string['privacy:metadata'] = 'The Stripe Connect plugin stores Stripe account ids of payment accounts and technical payment references (amounts, Stripe ids), but no personal data.';
