@@ -70,6 +70,28 @@ final class client_provider_test extends \advanced_testcase {
     }
 
     /**
+     * An Express account gets a client with the keys of the payment account that holds it.
+     */
+    public function test_get_client_for_expressaccount(): void {
+        $paymentaccountid = $this->create_payment_account(['apikey' => 'pk_test_one', 'secretkey' => 'sk_test_one']);
+        account_settings::load($paymentaccountid)->set_expressaccount('acct_1Provider');
+
+        $client = (new client_provider())->get_client_for_expressaccount('acct_1Provider');
+
+        $this->assertSame('sk_test_one', $client->getApiKey());
+    }
+
+    /**
+     * An Express account no payment account holds is refused.
+     */
+    public function test_get_client_for_unknown_expressaccount(): void {
+        $this->expectException(\moodle_exception::class);
+        $this->expectExceptionMessage(get_string('error_unknownexpressaccount', 'local_stripeconnect', 'acct_1Unknown'));
+
+        (new client_provider())->get_client_for_expressaccount('acct_1Unknown');
+    }
+
+    /**
      * A payment account without Stripe gateway cannot provide a client.
      */
     public function test_get_client_rejects_account_without_stripe_gateway(): void {

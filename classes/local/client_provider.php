@@ -55,6 +55,21 @@ class client_provider {
     }
 
     /**
+     * Returns a Stripe client for an Express account, with the keys of the payment account that holds it.
+     *
+     * @param string $accountid Express account (acct_...).
+     * @return StripeClient
+     * @throws moodle_exception If no payment account holds the account, or it has no Stripe gateway
+     */
+    public function get_client_for_expressaccount(string $accountid): StripeClient {
+        $settings = account_settings::find_by_expressaccount($accountid);
+        if ($settings === null) {
+            throw new moodle_exception('error_unknownexpressaccount', 'local_stripeconnect', '', $accountid);
+        }
+        return $this->get_client($settings->get_paymentaccountid());
+    }
+
+    /**
      * Whether the payment account uses live keys (sk_live_ or restricted rk_live_).
      *
      * @param int $paymentaccountid
