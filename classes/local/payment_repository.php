@@ -44,6 +44,99 @@ final class payment_repository {
     /** @var string Table name. */
     private const TABLE = 'local_stripeconnect_payment';
 
+    /** @var string[] Fields that hold Stripe ids of the checkout. */
+    private const STRIPE_ID_FIELDS = ['checkoutsessionid', 'paymentintentid', 'chargeid', 'transferid', 'applicationfeeid'];
+
+    /** @var array<string, string[]> Allowed status changes, by current status. */
+    private const TRANSITIONS = [
+        self::STATUS_OPEN => [self::STATUS_SUCCEEDED, self::STATUS_FAILED, self::STATUS_EXPIRED],
+        self::STATUS_SUCCEEDED => [self::STATUS_PARTIALLY_REFUNDED, self::STATUS_REFUNDED, self::STATUS_DISPUTED],
+        self::STATUS_PARTIALLY_REFUNDED => [self::STATUS_REFUNDED, self::STATUS_DISPUTED],
+        self::STATUS_DISPUTED => [self::STATUS_SUCCEEDED, self::STATUS_PARTIALLY_REFUNDED, self::STATUS_REFUNDED],
+        self::STATUS_FAILED => [],
+        self::STATUS_EXPIRED => [],
+        self::STATUS_REFUNDED => [],
+    ];
+
+    /**
+     * Returns the payment row of a PaymentIntent (used by charge, refund and dispute events).
+     *
+     * @param string $paymentintentid Stripe PaymentIntent id (pi_...).
+     * @return stdClass|null
+     */
+    public function find_by_paymentintent(string $paymentintentid): ?stdClass {
+        global $DB;
+        return $DB->get_record(self::TABLE, ['paymentintentid' => $paymentintentid]) ?: null;
+    }
+
+    /**
+     * Stores Stripe ids of the checkout. Empty values keep the stored id, equal values are accepted.
+     *
+     * @param int $id Payment row id.
+     * @param array<string, string|null> $ids Values for checkoutsessionid, paymentintentid, chargeid, transferid,
+     *     applicationfeeid.
+     * @throws \coding_exception For other fields, or an id that conflicts with a stored one; nothing is written then.
+     */
+    public function record_stripe_ids(int $id, array $ids): void {
+        global $DB;
+        $unknown = array_diff(array_keys($ids), self::STRIPE_ID_FIELDS);
+        if ($unknown) {
+            throw new \coding_exception('Not a Stripe id field: ' . implode(', ', $unknown));
+        }
+
+        $record = $DB->get_record(self::TABLE, ['id' => $id], '*', MUST_EXIST);
+        $update = ['id' => $id];
+        foreach ($ids as $field => $value) {
+            if ($value === null || $value === '') {
+                continue;
+            }
+            if (!empty($record->$field) && $record->$field !== $value) {
+                throw new \coding_exception("Payment {$id} already has {$field} '{$record->$field}', refusing '{$value}'.");
+            }
+            $update[$field] = $value;
+        }
+        if (
+            isset($update['checkoutsessionid'])
+            && $DB->record_exists_select(
+                self::TABLE,
+                'checkoutsessionid = :session AND id <> :id',
+                ['session' => $update['checkoutsessionid'], 'id' => $id]
+            )
+        ) {
+            throw new \coding_exception("Checkout Session '{$update['checkoutsessionid']}' belongs to another payment.");
+        }
+
+        if (count($update) > 1) {
+            $update['timemodified'] = time();
+            $DB->update_record(self::TABLE, (object)$update);
+        }
+    }
+
+    /**
+     * Changes the status along the payment's life cycle.
+     *
+     * @param int $id Payment row id.
+     * @param string $status New status (STATUS_...).
+     * @return bool True if the row has this status now, false if the change does not fit the life cycle.
+     * @throws \coding_exception For an unknown status.
+     */
+    public function change_status(int $id, string $status): bool {
+        global $DB;
+        if (!array_key_exists($status, self::TRANSITIONS)) {
+            throw new \coding_exception("Unknown payment status '{$status}'.");
+        }
+
+        $current = $DB->get_field(self::TABLE, 'status', ['id' => $id], MUST_EXIST);
+        if ($current === $status) {
+            return true;
+        }
+        if (!in_array($status, self::TRANSITIONS[$current] ?? [], true)) {
+            return false;
+        }
+        $DB->update_record(self::TABLE, (object)['id' => $id, 'status' => $status, 'timemodified' => time()]);
+        return true;
+    }
+
     /**
      * Creates the row for a new checkout attempt, before the Checkout Session exists.
      *

@@ -43,6 +43,9 @@ final class fake_stripe_http_client implements ClientInterface {
     /** @var array<string, array|\Throwable> Prepared responses by "METHOD /path". */
     private array $responses = [];
 
+    /** @var array<string, array> Answers used before the prepared response, by "METHOD /path". */
+    private array $sequences = [];
+
     /** @var array[] Recorded requests (method, path, params, apimode). */
     public array $requests = [];
 
@@ -74,6 +77,36 @@ final class fake_stripe_http_client implements ClientInterface {
      */
     public function respond(string $method, string $path, array|\Throwable $response): void {
         $this->responses[strtoupper($method) . ' ' . $path] = $response;
+        unset($this->sequences[strtoupper($method) . ' ' . $path]);
+    }
+
+    /**
+     * Prepares answers for repeated requests to the same path, used in the given order.
+     *
+     * The last answer is repeated once the others are used up.
+     *
+     * @param string $method HTTP method, e.g. POST.
+     * @param string $path Request path, e.g. /v1/webhook_endpoints.
+     * @param array $responses Decoded response bodies or Throwables.
+     */
+    public function respond_sequence(string $method, string $path, array $responses): void {
+        $key = strtoupper($method) . ' ' . $path;
+        $this->responses[$key] = array_pop($responses);
+        $this->sequences[$key] = $responses;
+    }
+
+    /**
+     * Returns the recorded requests for a method and path.
+     *
+     * @param string $method HTTP method.
+     * @param string $path Request path.
+     * @return array[]
+     */
+    public function requests_to(string $method, string $path): array {
+        return array_values(array_filter(
+            $this->requests,
+            static fn(array $request) => $request['method'] === strtoupper($method) && $request['path'] === $path
+        ));
     }
 
     /**
@@ -96,7 +129,7 @@ final class fake_stripe_http_client implements ClientInterface {
         if (!array_key_exists($key, $this->responses)) {
             throw new \RuntimeException("Unexpected Stripe request {$key}");
         }
-        $response = $this->responses[$key];
+        $response = !empty($this->sequences[$key]) ? array_shift($this->sequences[$key]) : $this->responses[$key];
         if ($response instanceof \Throwable) {
             throw $response;
         }

@@ -163,6 +163,220 @@ final class payment_repository_test extends \advanced_testcase {
     }
 
     /**
+     * The webhook stores the Stripe ids of the checkout on the row.
+     */
+    public function test_record_stripe_ids_stores_ids(): void {
+        $repository = new payment_repository();
+        $id = $this->create_open_payment($repository);
+
+        $repository->record_stripe_ids($id, [
+            'checkoutsessionid' => 'cs_test_1',
+            'paymentintentid' => 'pi_1',
+            'chargeid' => 'ch_1',
+            'transferid' => 'tr_1',
+            'applicationfeeid' => 'fee_1',
+        ]);
+
+        $record = $repository->get($id);
+        $this->assertSame('cs_test_1', $record->checkoutsessionid);
+        $this->assertSame('pi_1', $record->paymentintentid);
+        $this->assertSame('ch_1', $record->chargeid);
+        $this->assertSame('tr_1', $record->transferid);
+        $this->assertSame('fee_1', $record->applicationfeeid);
+        $this->assertSame(payment_repository::STATUS_OPEN, $record->status);
+    }
+
+    /**
+     * Ids arrive step by step (async payments) and repeatedly (redelivered events): null keeps, equal is accepted.
+     */
+    public function test_record_stripe_ids_adds_ids_step_by_step(): void {
+        $repository = new payment_repository();
+        $id = $this->create_open_payment($repository);
+
+        $repository->record_stripe_ids($id, ['checkoutsessionid' => 'cs_test_1', 'paymentintentid' => 'pi_1']);
+        $repository->record_stripe_ids($id, [
+            'checkoutsessionid' => 'cs_test_1',
+            'paymentintentid' => null,
+            'chargeid' => 'ch_1',
+        ]);
+
+        $record = $repository->get($id);
+        $this->assertSame('cs_test_1', $record->checkoutsessionid);
+        $this->assertSame('pi_1', $record->paymentintentid);
+        $this->assertSame('ch_1', $record->chargeid);
+        $this->assertNull($record->transferid);
+    }
+
+    /**
+     * A row belongs to one checkout: a different id for an already stored field is refused and nothing is written.
+     */
+    public function test_record_stripe_ids_refuses_conflicting_id(): void {
+        $repository = new payment_repository();
+        $id = $this->create_open_payment($repository);
+        $repository->record_stripe_ids($id, ['checkoutsessionid' => 'cs_test_1']);
+
+        try {
+            $repository->record_stripe_ids($id, ['chargeid' => 'ch_1', 'checkoutsessionid' => 'cs_test_other']);
+            $this->fail('A conflicting Stripe id must be refused.');
+        } catch (\coding_exception $e) {
+            $record = $repository->get($id);
+            $this->assertSame('cs_test_1', $record->checkoutsessionid);
+            $this->assertNull($record->chargeid);
+        }
+    }
+
+    /**
+     * A Checkout Session belongs to exactly one payment row.
+     */
+    public function test_record_stripe_ids_refuses_session_of_other_row(): void {
+        $repository = new payment_repository();
+        $first = $this->create_open_payment($repository);
+        $second = $this->create_open_payment($repository);
+        $repository->record_stripe_ids($first, ['checkoutsessionid' => 'cs_test_1']);
+
+        try {
+            $repository->record_stripe_ids($second, ['checkoutsessionid' => 'cs_test_1']);
+            $this->fail('A session stored on another row must be refused.');
+        } catch (\coding_exception $e) {
+            $this->assertNull($repository->get($second)->checkoutsessionid);
+        }
+    }
+
+    /**
+     * Only Stripe id fields can be written this way.
+     */
+    public function test_record_stripe_ids_refuses_other_fields(): void {
+        $repository = new payment_repository();
+        $id = $this->create_open_payment($repository);
+
+        $this->expectException(\coding_exception::class);
+        $repository->record_stripe_ids($id, ['amount' => 1]);
+    }
+
+    /**
+     * Charge, refund and dispute events reference the PaymentIntent.
+     */
+    public function test_find_by_paymentintent(): void {
+        $repository = new payment_repository();
+        $id = $this->create_open_payment($repository);
+        $this->create_open_payment($repository);
+        $repository->record_stripe_ids($id, ['paymentintentid' => 'pi_1']);
+
+        $this->assertSame($id, (int)$repository->find_by_paymentintent('pi_1')->id);
+        $this->assertNull($repository->find_by_paymentintent('pi_unknown'));
+    }
+
+    /**
+     * Allowed status changes are written in order.
+     *
+     * @param string[] $path Statuses set one after the other, starting from open.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('allowed_status_paths')]
+    public function test_change_status_follows_allowed_path(array $path): void {
+        $repository = new payment_repository();
+        $id = $this->create_open_payment($repository);
+
+        foreach ($path as $status) {
+            $this->assertTrue($repository->change_status($id, $status), "Change to {$status} must be allowed.");
+            $this->assertSame($status, $repository->get($id)->status);
+        }
+    }
+
+    /**
+     * Allowed status paths.
+     *
+     * @return array
+     */
+    public static function allowed_status_paths(): array {
+        return [
+            'paid' => [[payment_repository::STATUS_SUCCEEDED]],
+            'async payment failed' => [[payment_repository::STATUS_FAILED]],
+            'session expired' => [[payment_repository::STATUS_EXPIRED]],
+            'refunded in two steps' => [[
+                payment_repository::STATUS_SUCCEEDED,
+                payment_repository::STATUS_PARTIALLY_REFUNDED,
+                payment_repository::STATUS_PARTIALLY_REFUNDED,
+                payment_repository::STATUS_REFUNDED,
+            ]],
+            'dispute won' => [[
+                payment_repository::STATUS_SUCCEEDED,
+                payment_repository::STATUS_DISPUTED,
+                payment_repository::STATUS_SUCCEEDED,
+            ]],
+            'dispute after partial refund' => [[
+                payment_repository::STATUS_SUCCEEDED,
+                payment_repository::STATUS_PARTIALLY_REFUNDED,
+                payment_repository::STATUS_DISPUTED,
+                payment_repository::STATUS_PARTIALLY_REFUNDED,
+            ]],
+        ];
+    }
+
+    /**
+     * A redelivered event sets the same status again: accepted without change.
+     */
+    public function test_change_status_to_same_status_is_accepted(): void {
+        $repository = new payment_repository();
+        $id = $this->create_open_payment($repository);
+        $repository->change_status($id, payment_repository::STATUS_SUCCEEDED);
+
+        $this->assertTrue($repository->change_status($id, payment_repository::STATUS_SUCCEEDED));
+        $this->assertSame(payment_repository::STATUS_SUCCEEDED, $repository->get($id)->status);
+    }
+
+    /**
+     * Changes that do not fit the payment's life cycle (e.g. late or out-of-order events) are refused.
+     *
+     * @param string[] $before Statuses set before, starting from open.
+     * @param string $refused Status that must be refused.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('refused_status_changes')]
+    public function test_change_status_refuses_invalid_change(array $before, string $refused): void {
+        $repository = new payment_repository();
+        $id = $this->create_open_payment($repository);
+        foreach ($before as $status) {
+            $repository->change_status($id, $status);
+        }
+        $current = $repository->get($id)->status;
+
+        $this->assertFalse($repository->change_status($id, $refused));
+        $this->assertSame($current, $repository->get($id)->status);
+    }
+
+    /**
+     * Refused status changes.
+     *
+     * @return array
+     */
+    public static function refused_status_changes(): array {
+        $succeeded = [payment_repository::STATUS_SUCCEEDED];
+        return [
+            'refund before payment' => [[], payment_repository::STATUS_REFUNDED],
+            'dispute before payment' => [[], payment_repository::STATUS_DISPUTED],
+            'expired session paid' => [[payment_repository::STATUS_EXPIRED], payment_repository::STATUS_SUCCEEDED],
+            'failed payment paid' => [[payment_repository::STATUS_FAILED], payment_repository::STATUS_SUCCEEDED],
+            'paid session expires' => [$succeeded, payment_repository::STATUS_EXPIRED],
+            'paid payment fails' => [$succeeded, payment_repository::STATUS_FAILED],
+            'paid payment reopened' => [$succeeded, payment_repository::STATUS_OPEN],
+            'refunded payment paid again' => [
+                [payment_repository::STATUS_SUCCEEDED, payment_repository::STATUS_REFUNDED],
+                payment_repository::STATUS_SUCCEEDED,
+            ],
+        ];
+    }
+
+    /**
+     * Unknown statuses are a programming error.
+     */
+    public function test_change_status_rejects_unknown_status(): void {
+        $repository = new payment_repository();
+        $id = $this->create_open_payment($repository);
+
+        $this->expectException(\coding_exception::class);
+        $repository->change_status($id, 'paid');
+    }
+
+    /**
      * Creates an open payment with valid defaults.
      *
      * @param payment_repository $repository

@@ -56,5 +56,47 @@
         <INDEX NAME="componentareaitem" UNIQUE="false" FIELDS="component, paymentarea, itemid"/>
       </INDEXES>
     </TABLE>
+    <TABLE NAME="local_stripeconnect_webhook" COMMENT="Stripe webhook endpoints registered by local_stripeconnect (one platform and one Connect endpoint per mode)">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="endpoint" TYPE="char" LENGTH="20" NOTNULL="true" SEQUENCE="false" COMMENT="platform or connect"/>
+        <FIELD NAME="livemode" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="1 if registered with a live key"/>
+        <FIELD NAME="endpointid" TYPE="char" LENGTH="255" NOTNULL="true" SEQUENCE="false" COMMENT="Stripe webhook endpoint id (we_...)"/>
+        <FIELD NAME="secret" TYPE="char" LENGTH="255" NOTNULL="true" SEQUENCE="false" COMMENT="Signing secret (whsec_...)"/>
+        <FIELD NAME="paymentaccountid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="Payment account whose keys registered the endpoint"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="paymentaccountid" TYPE="foreign" FIELDS="paymentaccountid" REFTABLE="payment_accounts" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="endpointlivemode" UNIQUE="true" FIELDS="endpoint, livemode"/>
+        <INDEX NAME="endpointid" UNIQUE="true" FIELDS="endpointid"/>
+      </INDEXES>
+    </TABLE>
+    <TABLE NAME="local_stripeconnect_event" COMMENT="Received Stripe webhook events, for idempotency and logging">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="eventid" TYPE="char" LENGTH="255" NOTNULL="true" SEQUENCE="false" COMMENT="Stripe event id (evt_...)"/>
+        <FIELD NAME="type" TYPE="char" LENGTH="100" NOTNULL="true" SEQUENCE="false" COMMENT="Stripe event type, e.g. checkout.session.completed"/>
+        <FIELD NAME="endpoint" TYPE="char" LENGTH="20" NOTNULL="true" SEQUENCE="false" COMMENT="platform or connect"/>
+        <FIELD NAME="account" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Connected account (acct_...) for Connect events"/>
+        <FIELD NAME="objectid" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Id of data.object (cs_, ch_, du_, acct_, po_...)"/>
+        <FIELD NAME="livemode" TYPE="int" LENGTH="1" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="status" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="received" SEQUENCE="false" COMMENT="received, processed, ignored or failed"/>
+        <FIELD NAME="payload" TYPE="text" NOTNULL="false" SEQUENCE="false" COMMENT="Raw event JSON (contains customer data), cleared after 30 days"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timeprocessed" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="eventid" UNIQUE="true" FIELDS="eventid"/>
+        <INDEX NAME="timecreated" UNIQUE="false" FIELDS="timecreated"/>
+      </INDEXES>
+    </TABLE>
   </TABLES>
 </XMLDB>

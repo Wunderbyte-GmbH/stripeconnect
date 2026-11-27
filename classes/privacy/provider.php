@@ -16,23 +16,88 @@
 
 namespace local_stripeconnect\privacy;
 
+use core_privacy\local\metadata\collection;
+use core_privacy\local\request\approved_contextlist;
+use core_privacy\local\request\approved_userlist;
+use core_privacy\local\request\contextlist;
+use core_privacy\local\request\userlist;
+
 /**
  * Privacy provider for local_stripeconnect.
  *
- * The plugin currently stores Stripe account ids of payment accounts only. Once payment, refund and webhook
- * event data are stored (#2629, #2630, #2631), this becomes a metadata and request provider.
+ * Personal data exists only in the raw webhook events (local_stripeconnect_event.payload). They are not
+ * linked to a Moodle user and are cleared after 30 days (task clear_event_payloads), so there is nothing
+ * to find, export or delete per user. Payment rows hold technical references only.
  *
  * @package    local_stripeconnect
  * @copyright  2026 Wunderbyte GmbH
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class provider implements \core_privacy\local\metadata\null_provider {
+class provider implements
+    \core_privacy\local\metadata\provider,
+    \core_privacy\local\request\core_userlist_provider,
+    \core_privacy\local\request\plugin\provider {
     /**
-     * Returns the language string identifier explaining why no personal data is stored.
+     * Describes the stored personal data.
      *
-     * @return string
+     * @param collection $collection
+     * @return collection
      */
-    public static function get_reason(): string {
-        return 'privacy:metadata';
+    public static function get_metadata(collection $collection): collection {
+        $collection->add_database_table('local_stripeconnect_event', [
+            'payload' => 'privacy:metadata:local_stripeconnect_event:payload',
+            'timecreated' => 'privacy:metadata:local_stripeconnect_event:timecreated',
+        ], 'privacy:metadata:local_stripeconnect_event');
+        return $collection;
+    }
+
+    /**
+     * No data is linked to a user.
+     *
+     * @param int $userid
+     * @return contextlist
+     */
+    public static function get_contexts_for_userid(int $userid): contextlist {
+        return new contextlist();
+    }
+
+    /**
+     * No data is linked to a user.
+     *
+     * @param userlist $userlist
+     */
+    public static function get_users_in_context(userlist $userlist) {
+    }
+
+    /**
+     * No data is linked to a user.
+     *
+     * @param approved_contextlist $contextlist
+     */
+    public static function export_user_data(approved_contextlist $contextlist) {
+    }
+
+    /**
+     * No data is linked to a user; payloads are cleared by the scheduled task.
+     *
+     * @param \context $context
+     */
+    public static function delete_data_for_all_users_in_context(\context $context) {
+    }
+
+    /**
+     * No data is linked to a user; payloads are cleared by the scheduled task.
+     *
+     * @param approved_contextlist $contextlist
+     */
+    public static function delete_data_for_user(approved_contextlist $contextlist) {
+    }
+
+    /**
+     * No data is linked to a user; payloads are cleared by the scheduled task.
+     *
+     * @param approved_userlist $userlist
+     */
+    public static function delete_data_for_users(approved_userlist $userlist) {
     }
 }

@@ -24,6 +24,15 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+$string['cli_registerwebhooks_help'] = 'Registers the Stripe webhook endpoints of local_stripeconnect (one for platform events, one for Connect events) with the Stripe keys of a payment account. Safe to run repeatedly.
+
+Options:
+--paymentaccountid=ID  Payment account whose Stripe gateway keys are used (required)
+-h, --help             Print this help
+
+Example:
+$ php local/stripeconnect/cli/register_webhooks.php --paymentaccountid=3';
+$string['cli_registerwebhooks_result'] = '{$a->endpoint}: {$a->result}';
 $string['error_checkoutunavailable'] = 'Payment for this offer is currently not possible. Please try again later or contact the provider.';
 $string['error_connectedaccountunavailable'] = 'The Stripe account {$a} could not be checked. Please try again later.';
 $string['error_expressaccountalreadyset'] = 'The Stripe Express account of payment account {$a} is already set. It can only be replaced with an explicit confirmation.';
@@ -32,9 +41,20 @@ $string['error_invalidaccountid'] = 'Invalid Stripe account id: {$a}';
 $string['error_invalidmode'] = 'Invalid Stripe Connect mode: {$a}';
 $string['error_invalidpaymentaccount'] = 'Payment account {$a} does not exist.';
 $string['error_nostripegateway'] = 'Payment account {$a} has no configured Stripe gateway.';
+$string['error_webhookoutoforder'] = 'The Stripe event {$a} arrived before the payment was completed. Stripe will deliver it again.';
+$string['error_webhookregistration'] = 'The Stripe webhook endpoint "{$a}" could not be registered.';
+$string['event_chargerefunded'] = 'Stripe charge refunded';
 $string['event_checkoutrefused'] = 'Stripe Connect checkout refused';
+$string['event_connectedaccountupdated'] = 'Stripe connected account updated';
+$string['event_disputeclosed'] = 'Stripe dispute closed';
+$string['event_disputecreated'] = 'Stripe dispute opened';
+$string['event_payoutfailed'] = 'Stripe payout failed';
+$string['event_payoutpaid'] = 'Stripe payout paid';
 $string['mode_express'] = 'Stripe Connect Express';
 $string['mode_platform'] = 'Platform account (no Stripe Connect)';
 $string['mode_standard'] = 'Stripe Connect Standard (own Stripe account)';
 $string['pluginname'] = 'Stripe Connect';
-$string['privacy:metadata'] = 'The Stripe Connect plugin stores Stripe account ids of payment accounts and technical payment references (amounts, Stripe ids), but no personal data.';
+$string['privacy:metadata:local_stripeconnect_event'] = 'Received Stripe webhook events. The raw event can contain personal data of the paying person. It is not linked to a Moodle user and is cleared after 30 days.';
+$string['privacy:metadata:local_stripeconnect_event:payload'] = 'Raw Stripe event; can contain name, email address and billing address of the paying person.';
+$string['privacy:metadata:local_stripeconnect_event:timecreated'] = 'Time the event was received.';
+$string['task_cleareventpayloads'] = 'Clear Stripe webhook payloads older than 30 days';
