@@ -50,6 +50,7 @@ $string['event_disputeclosed'] = 'Stripe dispute closed';
 $string['event_disputecreated'] = 'Stripe dispute opened';
 $string['event_payoutfailed'] = 'Stripe payout failed';
 $string['event_payoutpaid'] = 'Stripe payout paid';
+$string['event_refundupdated'] = 'Stripe refund updated';
 $string['mode_express'] = 'Stripe Connect Express';
 $string['mode_platform'] = 'Platform account (no Stripe Connect)';
 $string['mode_standard'] = 'Stripe Connect Standard (own Stripe account)';

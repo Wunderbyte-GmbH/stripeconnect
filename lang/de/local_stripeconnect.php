@@ -50,6 +50,7 @@ $string['event_disputeclosed'] = 'Stripe-Zahlungsanfechtung abgeschlossen';
 $string['event_disputecreated'] = 'Stripe-Zahlungsanfechtung eröffnet';
 $string['event_payoutfailed'] = 'Stripe-Auszahlung fehlgeschlagen';
 $string['event_payoutpaid'] = 'Stripe-Auszahlung ausgezahlt';
+$string['event_refundupdated'] = 'Stripe-Erstattung aktualisiert';
 $string['mode_express'] = 'Stripe Connect Express';
 $string['mode_platform'] = 'Plattformkonto (ohne Stripe Connect)';
 $string['mode_standard'] = 'Stripe Connect Standard (eigenes Stripe-Konto)';

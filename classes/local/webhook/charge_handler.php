@@ -19,9 +19,12 @@ namespace local_stripeconnect\local\webhook;
 use local_stripeconnect\event\charge_refunded;
 use local_stripeconnect\event\dispute_closed;
 use local_stripeconnect\event\dispute_created;
+use local_stripeconnect\event\refund_updated;
 use local_stripeconnect\local\client_provider;
 use local_stripeconnect\local\event_store;
 use local_stripeconnect\local\payment_repository;
+use local_stripeconnect\local\refund_repository;
+use local_stripeconnect\local\refund_service;
 use stdClass;
 use Stripe\Event;
 use Stripe\StripeObject;
@@ -44,11 +47,14 @@ final class charge_handler implements event_handler {
      * Constructor.
      *
      * @param payment_repository $payments Payment rows.
+     * @param refund_repository $refunds Refund rows.
      * @param client_provider $clients Stripe clients per payment account.
      */
     public function __construct(
         /** @var payment_repository Payment rows. */
         private readonly payment_repository $payments,
+        /** @var refund_repository Refund rows. */
+        private readonly refund_repository $refunds,
         /** @var client_provider Stripe clients per payment account. */
         private readonly client_provider $clients
     ) {
@@ -62,9 +68,11 @@ final class charge_handler implements event_handler {
      * @throws \moodle_exception If the event arrived before the payment was completed (Stripe retries).
      */
     public function handle(Event $event): string {
-        // Refund status changes (refund.updated) are handled with the refund table (#2631).
-        if (!in_array($event->type, self::TYPES, true) || $event->type === 'refund.updated') {
+        if (!in_array($event->type, self::TYPES, true)) {
             return event_store::STATUS_IGNORED;
+        }
+        if ($event->type === 'refund.updated') {
+            return $this->refund_updated($event);
         }
         $object = $event->data->object;
         $paymentintentid = self::id_of($object->payment_intent ?? null);
@@ -113,6 +121,44 @@ final class charge_handler implements event_handler {
                     'status' => (string)$object->status,
                 ]);
                 break;
+        }
+        return event_store::STATUS_PROCESSED;
+    }
+
+    /**
+     * Updates the status of a refund created by local_stripeconnect and fires refund_updated on a change.
+     *
+     * Refunds created elsewhere (e.g. in the Stripe dashboard) are ignored.
+     *
+     * @param Event $event refund.updated event.
+     * @return string event_store::STATUS_PROCESSED or event_store::STATUS_IGNORED.
+     */
+    private function refund_updated(Event $event): string {
+        $refund = $event->data->object;
+        $row = $this->refunds->find_by_refundid((string)$refund->id);
+        if ($row === null || (bool)$row->livemode !== (bool)$event->livemode) {
+            return event_store::STATUS_IGNORED;
+        }
+        $status = refund_service::map_status((string)$refund->status);
+        $failurereason = isset($refund->failure_reason) ? (string)$refund->failure_reason : null;
+        if ($this->refunds->update_status((int)$row->id, $status, $failurereason)) {
+            refund_updated::create([
+                'context' => \context_system::instance(),
+                'objectid' => (int)$row->id,
+                'other' => [
+                    'stripeeventid' => (string)$event->id,
+                    'paymentaccountid' => (int)$row->paymentaccountid,
+                    'component' => $row->component,
+                    'paymentarea' => $row->paymentarea,
+                    'itemid' => $row->itemid,
+                    'refundid' => $row->refundid,
+                    'chargeid' => $row->chargeid,
+                    'amount' => (int)$row->amount,
+                    'currency' => $row->currency,
+                    'status' => $status,
+                    'failurereason' => $failurereason,
+                ],
+            ])->trigger();
         }
         return event_store::STATUS_PROCESSED;
     }

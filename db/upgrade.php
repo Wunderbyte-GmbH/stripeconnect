@@ -120,5 +120,44 @@ function xmldb_local_stripeconnect_upgrade($oldversion) {
 
         upgrade_plugin_savepoint(true, 2026112501, 'local', 'stripeconnect');
     }
+    if ($oldversion < 2026112701) {
+        // Define table local_stripeconnect_refund to be created.
+        $table = new xmldb_table('local_stripeconnect_refund');
+
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('paymentaccountid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('paymentid', XMLDB_TYPE_INTEGER, '10', null, null, null, null);
+        $table->add_field('component', XMLDB_TYPE_CHAR, '100', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('paymentarea', XMLDB_TYPE_CHAR, '50', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('itemid', XMLDB_TYPE_CHAR, '100', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('chargeid', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('refundid', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('amount', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('currency', XMLDB_TYPE_CHAR, '3', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('reversedamount', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('applicationfeerefunded', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('reason', XMLDB_TYPE_CHAR, '255', null, null, null, null);
+        $table->add_field('status', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('failurereason', XMLDB_TYPE_CHAR, '255', null, null, null, null);
+        $table->add_field('idempotencykey', XMLDB_TYPE_CHAR, '255', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('livemode', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('paymentaccountid', XMLDB_KEY_FOREIGN, ['paymentaccountid'], 'payment_accounts', ['id']);
+        $table->add_key('paymentid', XMLDB_KEY_FOREIGN, ['paymentid'], 'local_stripeconnect_payment', ['id']);
+
+        $table->add_index('refundid', XMLDB_INDEX_UNIQUE, ['refundid']);
+        $table->add_index('idempotencykey', XMLDB_INDEX_UNIQUE, ['idempotencykey']);
+        $table->add_index('chargeid', XMLDB_INDEX_NOTUNIQUE, ['chargeid']);
+
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+
+        upgrade_plugin_savepoint(true, 2026112701, 'local', 'stripeconnect');
+    }
+
     return true;
 }

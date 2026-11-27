@@ -70,6 +70,35 @@ final class payment_repository {
     }
 
     /**
+     * Returns the latest paid checkout of a payable (succeeded, partially refunded, refunded or disputed).
+     *
+     * @param string $component Component of the payable.
+     * @param string $paymentarea Payment area of the payable.
+     * @param string $itemid Item id of the payable.
+     * @return stdClass|null
+     */
+    public function find_paid(string $component, string $paymentarea, string $itemid): ?stdClass {
+        global $DB;
+        [$insql, $params] = $DB->get_in_or_equal([
+            self::STATUS_SUCCEEDED,
+            self::STATUS_PARTIALLY_REFUNDED,
+            self::STATUS_REFUNDED,
+            self::STATUS_DISPUTED,
+        ], SQL_PARAMS_NAMED);
+        $params += ['component' => $component, 'paymentarea' => $paymentarea, 'itemid' => $itemid];
+        $records = $DB->get_records_select(
+            self::TABLE,
+            "component = :component AND paymentarea = :paymentarea AND itemid = :itemid AND status {$insql}",
+            $params,
+            'id DESC',
+            '*',
+            0,
+            1
+        );
+        return $records ? reset($records) : null;
+    }
+
+    /**
      * Stores Stripe ids of the checkout. Empty values keep the stored id, equal values are accepted.
      *
      * @param int $id Payment row id.

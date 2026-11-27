@@ -46,7 +46,7 @@ final class fake_stripe_http_client implements ClientInterface {
     /** @var array<string, array> Answers used before the prepared response, by "METHOD /path". */
     private array $sequences = [];
 
-    /** @var array[] Recorded requests (method, path, params, apimode). */
+    /** @var array[] Recorded requests (method, path, params, apimode, headers). */
     public array $requests = [];
 
     /** @var ClientInterface|null Transport that was active before install(). */
@@ -123,7 +123,13 @@ final class fake_stripe_http_client implements ClientInterface {
      */
     public function request($method, $absurl, $headers, $params, $hasfile, $apimode = 'v1', $maxnetworkretries = null) {
         $path = parse_url($absurl, PHP_URL_PATH);
-        $this->requests[] = ['method' => strtoupper($method), 'path' => $path, 'params' => $params, 'apimode' => $apimode];
+        $this->requests[] = [
+            'method' => strtoupper($method),
+            'path' => $path,
+            'params' => $params,
+            'apimode' => $apimode,
+            'headers' => $headers,
+        ];
 
         $key = strtoupper($method) . ' ' . $path;
         if (!array_key_exists($key, $this->responses)) {

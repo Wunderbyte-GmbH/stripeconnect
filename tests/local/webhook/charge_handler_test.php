@@ -30,10 +30,12 @@ namespace local_stripeconnect\local\webhook;
 use local_stripeconnect\event\charge_refunded;
 use local_stripeconnect\event\dispute_closed;
 use local_stripeconnect\event\dispute_created;
+use local_stripeconnect\event\refund_updated;
 use local_stripeconnect\local\account_settings;
 use local_stripeconnect\local\client_provider;
 use local_stripeconnect\local\event_store;
 use local_stripeconnect\local\payment_repository;
+use local_stripeconnect\local\refund_repository;
 use local_stripeconnect\tests\fake_stripe_http_client;
 use paygw_stripe\stripe_helper;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -266,15 +268,111 @@ final class charge_handler_test extends \advanced_testcase {
     }
 
     /**
-     * Refund status changes are handled with the refund table (#2631); here they are ignored.
+     * A pending refund that fails later updates the refund row and fires refund_updated.
      */
-    public function test_refund_updated_is_ignored(): void {
-        $refund = ['id' => 're_1', 'object' => 'refund', 'charge' => 'ch_1', 'payment_intent' => 'pi_1', 'status' => 'failed'];
+    public function test_refund_updated_updates_status(): void {
+        $refundrowid = $this->stored_refund(refund_repository::STATUS_PENDING);
+        $sink = $this->redirectEvents();
 
-        $status = $this->handler()->handle($this->event('evt_u1', 'refund.updated', $refund));
+        $status = $this->handler()->handle($this->event('evt_u1', 'refund.updated', $this->refund_object('failed')));
 
-        $this->assertSame(event_store::STATUS_IGNORED, $status);
+        $this->assertSame(event_store::STATUS_PROCESSED, $status);
+        $row = (new refund_repository())->find_by_refundid('re_1');
+        $this->assertSame(refund_repository::STATUS_FAILED, $row->status);
+        $this->assertSame('insufficient_funds', $row->failurereason);
+        $events = $this->events_of($sink, refund_updated::class);
+        $this->assertCount(1, $events);
+        $this->assertSame($refundrowid, (int)$events[0]->objectid);
+        $this->assertSame([
+            'stripeeventid' => 'evt_u1',
+            'paymentaccountid' => 7,
+            'component' => 'local_shopping_cart',
+            'paymentarea' => 'main',
+            'itemid' => '1234',
+            'refundid' => 're_1',
+            'chargeid' => 'ch_1',
+            'amount' => 4000,
+            'currency' => 'EUR',
+            'status' => refund_repository::STATUS_FAILED,
+            'failurereason' => 'insufficient_funds',
+        ], $events[0]->other);
         $this->assertSame([], $this->http->requests);
+    }
+
+    /**
+     * An update without change (e.g. the creation of the refund) fires no event.
+     */
+    public function test_refund_updated_without_change(): void {
+        $this->stored_refund(refund_repository::STATUS_PENDING);
+        $sink = $this->redirectEvents();
+
+        $status = $this->handler()->handle($this->event('evt_u2', 'refund.updated', $this->refund_object('pending')));
+
+        $this->assertSame(event_store::STATUS_PROCESSED, $status);
+        $this->assertSame([], $this->events_of($sink, refund_updated::class));
+    }
+
+    /**
+     * Refunds not created by local_stripeconnect (e.g. in the Stripe dashboard) or of the other mode are ignored.
+     */
+    public function test_refund_updated_of_unknown_refund_is_ignored(): void {
+        $this->stored_refund(refund_repository::STATUS_PENDING);
+        $unknown = $this->refund_object('failed');
+        $unknown['id'] = 're_dashboard';
+
+        $this->assertSame(
+            event_store::STATUS_IGNORED,
+            $this->handler()->handle($this->event('evt_u3', 'refund.updated', $unknown))
+        );
+        $this->assertSame(
+            event_store::STATUS_IGNORED,
+            $this->handler()->handle($this->event('evt_u4', 'refund.updated', $this->refund_object('failed'), true))
+        );
+        $this->assertSame(refund_repository::STATUS_PENDING, (new refund_repository())->find_by_refundid('re_1')->status);
+    }
+
+    /**
+     * Stores refund re_1 of the payment.
+     *
+     * @param string $status Refund status.
+     * @return int Refund row id
+     */
+    private function stored_refund(string $status): int {
+        return (new refund_repository())->create(
+            7,
+            $this->paymentid,
+            'local_shopping_cart',
+            'main',
+            '1234',
+            'ch_1',
+            're_1',
+            4000,
+            'EUR',
+            3700,
+            0,
+            'Partial',
+            $status,
+            'key-1',
+            false
+        );
+    }
+
+    /**
+     * Builds the Stripe refund of the payment.
+     *
+     * @param string $status Stripe refund status.
+     * @return array
+     */
+    private function refund_object(string $status): array {
+        return [
+            'id' => 're_1',
+            'object' => 'refund',
+            'amount' => 4000,
+            'charge' => 'ch_1',
+            'payment_intent' => 'pi_1',
+            'status' => $status,
+            'failure_reason' => $status === 'failed' ? 'insufficient_funds' : null,
+        ];
     }
 
     /**
@@ -299,7 +397,7 @@ final class charge_handler_test extends \advanced_testcase {
             'api_key' => 'sk_test_fake',
             'stripe_version' => stripe_helper::$apiversion,
         ]));
-        return new charge_handler($this->payments, $clients);
+        return new charge_handler($this->payments, new refund_repository(), $clients);
     }
 
     /**

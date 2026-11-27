@@ -366,6 +366,51 @@ final class payment_repository_test extends \advanced_testcase {
     }
 
     /**
+     * Refunds look up the paid checkout of a payable; open, failed and expired attempts do not count.
+     */
+    public function test_find_paid_returns_latest_paid_attempt(): void {
+        $repository = new payment_repository();
+        $expired = $this->create_open_payment($repository);
+        $repository->change_status($expired, payment_repository::STATUS_EXPIRED);
+        $paid = $this->create_open_payment($repository);
+        $repository->change_status($paid, payment_repository::STATUS_SUCCEEDED);
+        $this->create_open_payment($repository);
+
+        $this->assertSame($paid, (int)$repository->find_paid('local_shopping_cart', 'main', '1234')->id);
+        $this->assertNull($repository->find_paid('local_shopping_cart', 'main', '9999'));
+        $this->assertNull($repository->find_paid('local_shopping_cart', 'other', '1234'));
+    }
+
+    /**
+     * Refunded and disputed payments are still found, so the caller gets a clear answer.
+     *
+     * @param string[] $path Statuses set after open.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('paid_status_paths')]
+    public function test_find_paid_includes_refunded_and_disputed(array $path): void {
+        $repository = new payment_repository();
+        $id = $this->create_open_payment($repository);
+        foreach ($path as $status) {
+            $repository->change_status($id, $status);
+        }
+
+        $this->assertSame($id, (int)$repository->find_paid('local_shopping_cart', 'main', '1234')->id);
+    }
+
+    /**
+     * Statuses of paid payments.
+     *
+     * @return array
+     */
+    public static function paid_status_paths(): array {
+        return [
+            'partially refunded' => [[payment_repository::STATUS_SUCCEEDED, payment_repository::STATUS_PARTIALLY_REFUNDED]],
+            'refunded' => [[payment_repository::STATUS_SUCCEEDED, payment_repository::STATUS_REFUNDED]],
+            'disputed' => [[payment_repository::STATUS_SUCCEEDED, payment_repository::STATUS_DISPUTED]],
+        ];
+    }
+
+    /**
      * Unknown statuses are a programming error.
      */
     public function test_change_status_rejects_unknown_status(): void {

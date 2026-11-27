@@ -41,24 +41,25 @@ use PHPUnit\Framework\Attributes\DataProvider;
 #[CoversClass(connected_account_updated::class)]
 #[CoversClass(payout_paid::class)]
 #[CoversClass(payout_failed::class)]
+#[CoversClass(refund_updated::class)]
 final class webhook_events_test extends \advanced_testcase {
-    /** @var int Payment row id used as objectid of payment events. */
-    private const PAYMENTROWID = 42;
+    /** @var int Row id used as objectid of events that refer to a row. */
+    private const OBJECTID = 42;
 
     /**
      * Each event is triggered with its data and describes itself for the log.
      *
      * @param string $class Event class.
-     * @param bool $paymentevent Whether the event refers to a payment row.
+     * @param string|null $objecttable Table of the row the event refers to.
      * @param array $other Event data.
      * @param string[] $description Parts the log description must contain.
      */
     #[DataProvider('events_provider')]
-    public function test_event_is_triggered_with_data(string $class, bool $paymentevent, array $other, array $description): void {
+    public function test_event_is_triggered_with_data(string $class, ?string $objecttable, array $other, array $description): void {
         $this->resetAfterTest();
         $sink = $this->redirectEvents();
 
-        $event = $class::create($this->eventdata($paymentevent, $other));
+        $event = $class::create($this->eventdata($objecttable, $other));
         $event->trigger();
 
         $events = $sink->get_events();
@@ -66,9 +67,9 @@ final class webhook_events_test extends \advanced_testcase {
         $this->assertInstanceOf($class, $events[0]);
         $this->assertSame($other, $events[0]->other);
         $this->assertSame(\context_system::instance()->id, (int)$events[0]->contextid);
-        if ($paymentevent) {
-            $this->assertSame('local_stripeconnect_payment', $events[0]->objecttable);
-            $this->assertSame(self::PAYMENTROWID, (int)$events[0]->objectid);
+        if ($objecttable !== null) {
+            $this->assertSame($objecttable, $events[0]->objecttable);
+            $this->assertSame(self::OBJECTID, (int)$events[0]->objectid);
         }
         $this->assertNotEmpty($class::get_name());
         foreach ($description as $part) {
@@ -80,22 +81,22 @@ final class webhook_events_test extends \advanced_testcase {
      * Observers rely on the documented data: every required value must be present.
      *
      * @param string $class Event class.
-     * @param bool $paymentevent Whether the event refers to a payment row.
+     * @param string|null $objecttable Table of the row the event refers to.
      * @param array $other Event data.
      * @param array $description Unused.
      */
     #[DataProvider('events_provider')]
-    public function test_event_requires_all_values(string $class, bool $paymentevent, array $other, array $description): void {
+    public function test_event_requires_all_values(string $class, ?string $objecttable, array $other, array $description): void {
         foreach (array_keys($other) as $key) {
             $incomplete = $other;
             unset($incomplete[$key]);
             if ($class === payout_failed::class && in_array($key, ['failurecode', 'failuremessage'], true)) {
                 // Optional: Stripe does not always send a failure reason.
-                $this->assertInstanceOf($class, $class::create($this->eventdata($paymentevent, $incomplete)));
+                $this->assertInstanceOf($class, $class::create($this->eventdata($objecttable, $incomplete)));
                 continue;
             }
             try {
-                $class::create($this->eventdata($paymentevent, $incomplete));
+                $class::create($this->eventdata($objecttable, $incomplete));
                 $this->fail("{$class} must require '{$key}'.");
             } catch (\coding_exception $e) {
                 $this->assertStringContainsString($key, $e->getMessage());
@@ -104,12 +105,12 @@ final class webhook_events_test extends \advanced_testcase {
     }
 
     /**
-     * Payment events must name the payment row.
+     * Events that refer to a row must name it.
      *
      * @param string $class Event class.
      */
-    #[DataProvider('payment_events_provider')]
-    public function test_payment_event_requires_objectid(string $class): void {
+    #[DataProvider('row_events_provider')]
+    public function test_row_event_requires_objectid(string $class): void {
         $other = self::events_provider()[$class][2];
 
         $this->expectException(\coding_exception::class);
@@ -124,21 +125,22 @@ final class webhook_events_test extends \advanced_testcase {
         $other['failurecode'] = null;
         $other['failuremessage'] = null;
 
-        $event = payout_failed::create($this->eventdata(false, $other));
+        $event = payout_failed::create($this->eventdata(null, $other));
 
         $this->assertNull($event->other['failurecode']);
     }
 
     /**
-     * Payment events.
+     * Events that refer to a row.
      *
      * @return array
      */
-    public static function payment_events_provider(): array {
+    public static function row_events_provider(): array {
         return [
             charge_refunded::class => [charge_refunded::class],
             dispute_created::class => [dispute_created::class],
             dispute_closed::class => [dispute_closed::class],
+            refund_updated::class => [refund_updated::class],
         ];
     }
 
@@ -170,25 +172,25 @@ final class webhook_events_test extends \advanced_testcase {
         return [
             charge_refunded::class => [
                 charge_refunded::class,
-                true,
+                'local_stripeconnect_payment',
                 $payment + ['amount' => 10000, 'amountrefunded' => 4000, 'fullyrefunded' => false],
                 ['ch_1', '4000', 'acct_1Provider'],
             ],
             dispute_created::class => [
                 dispute_created::class,
-                true,
+                'local_stripeconnect_payment',
                 $payment + ['disputeid' => 'du_1', 'amount' => 10000, 'reason' => 'fraudulent'],
                 ['du_1', 'ch_1', 'fraudulent'],
             ],
             dispute_closed::class => [
                 dispute_closed::class,
-                true,
+                'local_stripeconnect_payment',
                 $payment + ['disputeid' => 'du_1', 'amount' => 10000, 'status' => 'lost'],
                 ['du_1', 'lost'],
             ],
             connected_account_updated::class => [
                 connected_account_updated::class,
-                false,
+                null,
                 [
                     'stripeeventid' => 'evt_4',
                     'paymentaccountid' => 7,
@@ -201,15 +203,33 @@ final class webhook_events_test extends \advanced_testcase {
             ],
             payout_paid::class => [
                 payout_paid::class,
-                false,
+                null,
                 $payout,
                 ['po_1', 'acct_1Provider', '25000'],
             ],
             payout_failed::class => [
                 payout_failed::class,
-                false,
+                null,
                 $payout + ['failurecode' => 'account_closed', 'failuremessage' => 'The bank account has been closed.'],
                 ['po_1', 'account_closed'],
+            ],
+            refund_updated::class => [
+                refund_updated::class,
+                'local_stripeconnect_refund',
+                [
+                    'stripeeventid' => 'evt_6',
+                    'paymentaccountid' => 7,
+                    'component' => 'local_shopping_cart',
+                    'paymentarea' => 'main',
+                    'itemid' => '1234',
+                    'refundid' => 're_1',
+                    'chargeid' => 'ch_1',
+                    'amount' => 4000,
+                    'currency' => 'EUR',
+                    'status' => 'failed',
+                    'failurereason' => 'insufficient_funds',
+                ],
+                ['re_1', 'failed', 'insufficient_funds'],
             ],
         ];
     }
@@ -217,14 +237,14 @@ final class webhook_events_test extends \advanced_testcase {
     /**
      * Builds the data for create().
      *
-     * @param bool $paymentevent Whether the event refers to a payment row.
+     * @param string|null $objecttable Table of the row the event refers to.
      * @param array $other Event data.
      * @return array
      */
-    private function eventdata(bool $paymentevent, array $other): array {
+    private function eventdata(?string $objecttable, array $other): array {
         $data = ['context' => \context_system::instance(), 'other' => $other];
-        if ($paymentevent) {
-            $data['objectid'] = self::PAYMENTROWID;
+        if ($objecttable !== null) {
+            $data['objectid'] = self::OBJECTID;
         }
         return $data;
     }
