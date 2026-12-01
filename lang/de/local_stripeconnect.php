@@ -24,6 +24,8 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+$string['accountsoverview'] = 'Stripe-Connect-Konten';
+$string['accountsoverview_desc'] = 'Stripe-Connect-Einstellungen aller Zahlungskonten, für den Support. Nur lesend: Anbieter ändern sie über ihr Onboarding.';
 $string['cli_registerwebhooks_help'] = 'Registriert die Stripe-Webhook-Endpoints von local_stripeconnect (einen für Plattform-Events, einen für Connect-Events) mit den Stripe-Keys eines Zahlungskontos. Kann gefahrlos mehrfach ausgeführt werden.
 
 Optionen:
@@ -33,6 +35,12 @@ Optionen:
 Beispiel:
 $ php local/stripeconnect/cli/register_webhooks.php --paymentaccountid=3';
 $string['cli_registerwebhooks_result'] = '{$a->endpoint}: {$a->result}';
+$string['col_expressaccount'] = 'Express-Konto';
+$string['col_mode'] = 'Modus';
+$string['col_paymentaccount'] = 'Zahlungskonto';
+$string['col_standardaccount'] = 'Eigenes Stripe-Konto';
+$string['col_state'] = 'Status';
+$string['col_timemodified'] = 'Letzte Änderung';
 $string['error_checkoutunavailable'] = 'Die Bezahlung dieses Angebots ist derzeit nicht möglich. Bitte versuchen Sie es später erneut oder wenden Sie sich an den Anbieter.';
 $string['error_connectedaccountunavailable'] = 'Das Stripe-Konto {$a} konnte nicht geprüft werden. Bitte später erneut versuchen.';
 $string['error_expressaccountalreadyset'] = 'Das Stripe-Express-Konto des Zahlungskontos {$a} ist bereits gesetzt. Es kann nur mit ausdrücklicher Bestätigung ersetzt werden.';
@@ -56,8 +64,13 @@ $string['event_refundupdated'] = 'Stripe-Erstattung aktualisiert';
 $string['mode_express'] = 'Stripe Connect Express';
 $string['mode_platform'] = 'Plattformkonto (ohne Stripe Connect)';
 $string['mode_standard'] = 'Stripe Connect Standard (eigenes Stripe-Konto)';
+$string['noaccounts'] = 'Es gibt keine Zahlungskonten.';
 $string['pluginname'] = 'Stripe Connect';
 $string['privacy:metadata:local_stripeconnect_event'] = 'Empfangene Stripe-Webhook-Events. Das Roh-Event kann personenbezogene Daten der zahlenden Person enthalten. Es ist keinem Moodle-Konto zugeordnet und wird nach 30 Tagen geleert.';
 $string['privacy:metadata:local_stripeconnect_event:payload'] = 'Roh-Event von Stripe; kann Name, E-Mail-Adresse und Rechnungsadresse der zahlenden Person enthalten.';
 $string['privacy:metadata:local_stripeconnect_event:timecreated'] = 'Zeitpunkt, zu dem das Event empfangen wurde.';
+$string['state_archived'] = 'Archiviert';
+$string['state_disabled'] = 'Deaktiviert';
+$string['state_enabled'] = 'Aktiv';
+$string['stripeconnect:viewaccounts'] = 'Stripe-Connect-Einstellungen der Zahlungskonten ansehen';
 $string['task_cleareventpayloads'] = 'Stripe-Webhook-Inhalte älter als 30 Tage löschen';
