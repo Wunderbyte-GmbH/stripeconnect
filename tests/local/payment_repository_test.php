@@ -382,6 +382,24 @@ final class payment_repository_test extends \advanced_testcase {
     }
 
     /**
+     * Delivery looks up the latest checkout that was not given up, also while it is still open.
+     */
+    public function test_find_latest_checkout_skips_failed_and_expired(): void {
+        $repository = new payment_repository();
+        $open = $this->create_open_payment($repository);
+        $this->assertSame($open, (int)$repository->find_latest_checkout('local_shopping_cart', 'main', '1234')->id);
+
+        $repository->change_status($open, payment_repository::STATUS_EXPIRED);
+        $this->assertNull($repository->find_latest_checkout('local_shopping_cart', 'main', '1234'));
+
+        $paid = $this->create_open_payment($repository);
+        $repository->change_status($paid, payment_repository::STATUS_SUCCEEDED);
+        $failed = $this->create_open_payment($repository);
+        $repository->change_status($failed, payment_repository::STATUS_FAILED);
+        $this->assertSame($paid, (int)$repository->find_latest_checkout('local_shopping_cart', 'main', '1234')->id);
+    }
+
+    /**
      * Refunded and disputed payments are still found, so the caller gets a clear answer.
      *
      * @param string[] $path Statuses set after open.

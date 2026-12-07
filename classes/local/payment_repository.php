@@ -99,6 +99,37 @@ final class payment_repository {
     }
 
     /**
+     * Returns the latest checkout of a payable that was not given up (open or paid).
+     *
+     * For the delivery of a cart, when the webhook may not have marked the payment as succeeded yet.
+     *
+     * @param string $component Component of the payable.
+     * @param string $paymentarea Payment area of the payable.
+     * @param string $itemid Item id of the payable.
+     * @return stdClass|null
+     */
+    public function find_latest_checkout(string $component, string $paymentarea, string $itemid): ?stdClass {
+        global $DB;
+        [$notinsql, $params] = $DB->get_in_or_equal(
+            [self::STATUS_FAILED, self::STATUS_EXPIRED],
+            SQL_PARAMS_NAMED,
+            'status',
+            false
+        );
+        $params += ['component' => $component, 'paymentarea' => $paymentarea, 'itemid' => $itemid];
+        $records = $DB->get_records_select(
+            self::TABLE,
+            "component = :component AND paymentarea = :paymentarea AND itemid = :itemid AND status {$notinsql}",
+            $params,
+            'id DESC',
+            '*',
+            0,
+            1
+        );
+        return $records ? reset($records) : null;
+    }
+
+    /**
      * Stores Stripe ids of the checkout. Empty values keep the stored id, equal values are accepted.
      *
      * @param int $id Payment row id.
