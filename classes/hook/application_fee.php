@@ -21,7 +21,7 @@ use coding_exception;
 /**
  * Asks for the application fee (commission) of a Stripe Connect Express checkout.
  *
- * Without an answer, an Express checkout is refused (fail closed).
+ * Without an answer, or if a callback refuses, an Express checkout is refused (fail closed).
  *
  * @package    local_stripeconnect
  * @copyright  2026 Wunderbyte GmbH
@@ -32,6 +32,9 @@ use coding_exception;
 final class application_fee {
     /** @var int|null Application fee in cents, null while no callback answered. */
     private ?int $fee = null;
+
+    /** @var string|null Why a callback refused the checkout, null if none did. */
+    private ?string $refusal = null;
 
     /**
      * Constructor.
@@ -71,6 +74,24 @@ final class application_fee {
             throw new coding_exception("Invalid application fee {$fee}, allowed range is 0 to {$maximum} cents.");
         }
         $this->fee = $fee;
+    }
+
+    /**
+     * Refuses the checkout, e.g. because the seller may not sell. A refusal wins over any fee.
+     *
+     * @param string $reason Short technical reason for the admin log (not shown to the customer).
+     */
+    public function refuse(string $reason): void {
+        $this->refusal ??= $reason;
+    }
+
+    /**
+     * Why a callback refused the checkout, or null.
+     *
+     * @return string|null
+     */
+    public function get_refusal(): ?string {
+        return $this->refusal;
     }
 
     /**

@@ -27,7 +27,8 @@ use paygw_stripe\hook\checkout_session_params;
  * Turns a paygw_stripe Checkout Session into a Stripe Connect destination charge (mode express).
  *
  * In mode platform nothing changes. In mode express the checkout is refused, before any money moves,
- * if the Express account is missing, the application fee is not answered or the account cannot receive transfers.
+ * if the Express account is missing, the application fee is not answered or refused, or the account cannot receive
+ * transfers.
  *
  * @package    local_stripeconnect
  * @copyright  2026 Wunderbyte GmbH
@@ -42,6 +43,8 @@ final class checkout_params {
     public const REASON_ACCOUNTUNAVAILABLE = 'accountunavailable';
     /** @var string The Express account cannot receive transfers. */
     public const REASON_TRANSFERSINACTIVE = 'transfersinactive';
+    /** @var string A callback of the application_fee hook refused the checkout (e.g. the seller may not sell). */
+    public const REASON_REFUSEDBYCALLBACK = 'refusedbycallback';
 
     /** @var int Suffix length that fits behind a platform prefix of up to 11 characters (22 in total). */
     private const DESCRIPTOR_SUFFIX_MAX_LENGTH = 9;
@@ -80,7 +83,11 @@ final class checkout_params {
             $this->refuse($hook, self::REASON_NOEXPRESSACCOUNT, null);
         }
 
-        $fee = $this->ask_application_fee($hook);
+        $answer = $this->ask_application_fee($hook);
+        if ($answer->get_refusal() !== null) {
+            $this->refuse($hook, self::REASON_REFUSEDBYCALLBACK, $accountid, $answer->get_refusal());
+        }
+        $fee = $answer->get_fee();
         if ($fee === null) {
             $this->refuse($hook, self::REASON_NOAPPLICATIONFEE, $accountid);
         }
@@ -123,9 +130,9 @@ final class checkout_params {
      * Asks local_marketplace (or any other callback) for the application fee.
      *
      * @param checkout_session_params $hook
-     * @return int|null Fee in cents, null if no callback answered.
+     * @return application_fee The answered hook: fee in cents or null, and a refusal if any.
      */
-    private function ask_application_fee(checkout_session_params $hook): ?int {
+    private function ask_application_fee(checkout_session_params $hook): application_fee {
         $question = new application_fee(
             $hook->paymentaccountid,
             $hook->component,
@@ -135,7 +142,7 @@ final class checkout_params {
             $hook->currency
         );
         \core\di::get(\core\hook\manager::class)->dispatch($question);
-        return $question->get_fee();
+        return $question;
     }
 
     /**

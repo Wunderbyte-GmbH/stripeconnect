@@ -245,6 +245,21 @@ final class checkout_params_test extends \advanced_testcase {
     }
 
     /**
+     * A callback can refuse the checkout (e.g. the seller may not sell); the refusal wins over a fee.
+     */
+    public function test_express_mode_refused_by_callback(): void {
+        $this->set_express('acct_1Provider');
+        $this->redirectHook(application_fee::class, static function (application_fee $hook): void {
+            $hook->set_fee(749);
+            $hook->refuse('provider cannot sell: notactive');
+        });
+        $reader = $this->createMock(connected_account_reader::class);
+        $reader->expects($this->never())->method('read');
+
+        $this->assert_refused($reader, checkout_params::REASON_REFUSEDBYCALLBACK);
+    }
+
+    /**
      * An Express account without active transfers capability cannot receive the money.
      */
     public function test_express_mode_with_inactive_transfers_is_refused(): void {
