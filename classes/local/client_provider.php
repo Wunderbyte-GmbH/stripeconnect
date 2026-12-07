@@ -83,16 +83,20 @@ class client_provider {
     /**
      * Reads the secret key from the payment account's Stripe gateway configuration.
      *
+     * The gateway may be switched off: a provider whose online payment is off (Express not ready yet or disconnected)
+     * still needs the keys for onboarding, refunds of earlier payments and the payout of held money. Checkouts only
+     * start through an enabled gateway anyway (paygw_stripe).
+     *
      * @param int $paymentaccountid
      * @return string
-     * @throws moodle_exception If the account has no enabled Stripe gateway with a secret key
+     * @throws moodle_exception If the account has no Stripe gateway with a secret key
      */
     private function get_secret_key(int $paymentaccountid): string {
         $account = account::get_record(['id' => $paymentaccountid]);
         $gateway = $account ? ($account->get_gateways(false)[self::GATEWAY] ?? null) : null;
 
         $secretkey = '';
-        if ($gateway && $gateway->get('enabled')) {
+        if ($gateway && $gateway->get('id')) {
             $secretkey = (string)($gateway->get_configuration()['secretkey'] ?? '');
         }
 

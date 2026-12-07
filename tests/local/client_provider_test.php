@@ -104,13 +104,12 @@ final class client_provider_test extends \advanced_testcase {
     }
 
     /**
-     * A disabled Stripe gateway cannot provide a client.
+     * A switched-off Stripe gateway still provides a client: refunds, payouts of held money and onboarding need it.
      */
-    public function test_get_client_rejects_disabled_stripe_gateway(): void {
+    public function test_get_client_works_with_disabled_stripe_gateway(): void {
         $paymentaccountid = $this->create_payment_account(['apikey' => 'pk_test_x', 'secretkey' => 'sk_test_x'], false);
 
-        $this->expect_no_stripe_gateway($paymentaccountid);
-        (new client_provider())->get_client($paymentaccountid);
+        $this->assertInstanceOf(\Stripe\StripeClient::class, (new client_provider())->get_client($paymentaccountid));
     }
 
     /**
