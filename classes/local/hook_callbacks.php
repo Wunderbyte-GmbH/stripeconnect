@@ -34,4 +34,41 @@ final class hook_callbacks {
     public static function checkout_session_params(checkout_session_params $hook): void {
         \core\di::get(checkout_params::class)->apply($hook);
     }
+
+    /**
+     * Pays a local_shopping_cart payment back through Stripe (#2637).
+     *
+     * Payments Stripe does not know (other gateways, cash) stay unanswered, so the cart has them paid back outside.
+     *
+     * @param \local_shopping_cart\hook\gateway_refund $hook
+     */
+    public static function gateway_refund(\local_shopping_cart\hook\gateway_refund $hook): void {
+        if ($hook->is_answered() || $hook->amount <= 0 || $hook->paymentaccountid <= 0) {
+            return;
+        }
+        try {
+            $result = \core\di::get(refund_service::class)->refund(
+                $hook->paymentaccountid,
+                $hook->component,
+                $hook->paymentarea,
+                (string)$hook->identifier,
+                $hook->amount,
+                $hook->reason,
+                $hook->idempotencykey
+            );
+        } catch (\moodle_exception $e) {
+            // No Stripe keys on this payment account: not a Stripe payment.
+            return;
+        }
+        $status = match ($result->status) {
+            refund_result::STATUS_SUCCEEDED => \local_shopping_cart\hook\gateway_refund::STATUS_SUCCEEDED,
+            refund_result::STATUS_PENDING => \local_shopping_cart\hook\gateway_refund::STATUS_PENDING,
+            refund_result::STATUS_FAILED => \local_shopping_cart\hook\gateway_refund::STATUS_FAILED,
+            refund_result::STATUS_DISPUTED => \local_shopping_cart\hook\gateway_refund::STATUS_DISPUTED,
+            default => null,
+        };
+        if ($status !== null) {
+            $hook->set_result($status, $result->refundid, $result->error);
+        }
+    }
 }

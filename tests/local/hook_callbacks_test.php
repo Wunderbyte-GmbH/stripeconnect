@@ -27,9 +27,18 @@ declare(strict_types=1);
 
 namespace local_stripeconnect\local;
 
+use local_shopping_cart\hook\gateway_refund;
 use local_stripeconnect\hook\application_fee;
+use local_stripeconnect\tests\fake_stripe_http_client;
+use paygw_stripe\stripe_helper;
+use Stripe\StripeClient;
 use paygw_stripe\hook\checkout_session_params;
 use PHPUnit\Framework\Attributes\CoversClass;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->dirroot . '/local/stripeconnect/tests/fixtures/fake_stripe_http_client.php');
 
 /**
  * Tests for hook_callbacks.
@@ -91,5 +100,66 @@ final class hook_callbacks_test extends \advanced_testcase {
         \core\di::get(\core\hook\manager::class)->dispatch($hook);
 
         $this->assertSame($params, $hook->get_params());
+    }
+
+    /**
+     * A cart refund of a Stripe Express payment is made through refund_service and answered with its outcome (#2637).
+     */
+    public function test_gateway_refund_through_stripe(): void {
+        $this->resetAfterTest();
+        $http = new fake_stripe_http_client();
+        $http->install();
+        try {
+            $payments = new payment_repository();
+            $id = $payments->create_open(
+                7,
+                'local_shopping_cart',
+                'main',
+                '5001',
+                account_settings::MODE_EXPRESS,
+                'acct_1',
+                2500,
+                'EUR',
+                300,
+                false
+            );
+            $payments->record_stripe_ids($id, ['chargeid' => 'ch_1', 'applicationfeeid' => 'fee_1']);
+            $payments->change_status($id, payment_repository::STATUS_SUCCEEDED);
+            $clients = $this->createMock(client_provider::class);
+            $clients->method('get_client')->willReturn(new StripeClient([
+                'api_key' => 'sk_test_fake',
+                'stripe_version' => stripe_helper::$apiversion,
+            ]));
+            $clients->method('is_livemode')->willReturn(false);
+            \core\di::set(client_provider::class, $clients);
+            $http->respond('POST', '/v1/refunds', [
+                'id' => 're_1', 'object' => 'refund', 'amount' => 2000, 'currency' => 'eur', 'status' => 'pending',
+                'charge' => ['id' => 'ch_1', 'object' => 'charge', 'application_fee' => null],
+            ]);
+
+            $hook = new gateway_refund(7, 'local_shopping_cart', 'main', 5001, 2000, 'EUR', 'cancellation', 'key-1');
+            \core\di::get(\core\hook\manager::class)->dispatch($hook);
+
+            $this->assertSame(gateway_refund::STATUS_PENDING, $hook->get_status());
+            $this->assertSame('re_1', $hook->get_refundid());
+            $request = $http->requests_to('POST', '/v1/refunds')[0];
+            $this->assertSame(2000, $request['params']['amount']);
+            $this->assertContains('Idempotency-Key: key-1', $request['headers']);
+        } finally {
+            $http->uninstall();
+        }
+    }
+
+    /**
+     * Payment accounts without Stripe keys leave the refund unanswered, so the cart has it paid back outside.
+     */
+    public function test_gateway_refund_unanswered_without_stripe(): void {
+        $this->resetAfterTest();
+        $account = \core_payment\helper::save_payment_account((object)['name' => 'Cash', 'idnumber' => '']);
+
+        $hook = new gateway_refund((int)$account->get('id'), 'local_shopping_cart', 'main', 5001, 2000, 'EUR', 'cancellation', 'k');
+        \core\di::get(\core\hook\manager::class)->dispatch($hook);
+
+        $this->assertFalse($hook->is_answered());
     }
 }

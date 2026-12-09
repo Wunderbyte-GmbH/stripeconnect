@@ -29,4 +29,9 @@ $callbacks = [
         'hook' => \paygw_stripe\hook\checkout_session_params::class,
         'callback' => [\local_stripeconnect\local\hook_callbacks::class, 'checkout_session_params'],
     ],
+    [
+        // Only dispatched where local_shopping_cart is installed (#2637).
+        'hook' => 'local_shopping_cart\\hook\\gateway_refund',
+        'callback' => [\local_stripeconnect\local\hook_callbacks::class, 'gateway_refund'],
+    ],
 ];
