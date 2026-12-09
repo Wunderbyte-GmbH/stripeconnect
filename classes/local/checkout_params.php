@@ -201,6 +201,9 @@ final class checkout_params {
 
         $params['payment_intent_data'] = $intent;
         $params['metadata'] = array_merge($params['metadata'] ?? [], $metadata);
+        // A promotion code would lower the charge, while the fee and the seller's payment row keep the full price (#2905).
+        $params['allow_promotion_codes'] = false;
+        unset($params['discounts']);
         if ($excluded) {
             $params['excluded_payment_method_types'] = array_values(array_unique(
                 array_merge($params['excluded_payment_method_types'] ?? [], $excluded)

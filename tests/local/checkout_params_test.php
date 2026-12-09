@@ -167,6 +167,23 @@ final class checkout_params_test extends \advanced_testcase {
     }
 
     /**
+     * Promotion codes and discounts are switched off, because the fee and the payment row keep the full price (#2905).
+     */
+    public function test_express_mode_switches_off_promotion_codes(): void {
+        $this->set_express('acct_1Provider');
+        $this->redirectHook(application_fee::class, static fn(application_fee $hook) => $hook->set_fee(749));
+        $params = $this->base_params();
+        $params['allow_promotion_codes'] = true;
+        $params['discounts'] = [['coupon' => 'SUMMER']];
+        $hook = $this->hook(100.0, $params);
+
+        $this->checkout($this->reader(true, 'Yoga Anna'))->apply($hook);
+
+        $this->assertFalse($hook->get_params()['allow_promotion_codes']);
+        $this->assertArrayNotHasKey('discounts', $hook->get_params());
+    }
+
+    /**
      * Without exclusions no excluded_payment_method_types parameter is sent.
      */
     public function test_express_mode_without_exclusions(): void {
