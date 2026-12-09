@@ -214,12 +214,13 @@ final class express_account_service {
                 $account,
                 ['include' => ['configuration.recipient', 'requirements', 'identity']]
             );
+            // Transfers and payouts from the same object as account.updated: the v2 view can lag behind it (#2905).
+            $classic = $client->accounts->retrieve($account);
             $settings = $client->balanceSettings->retrieve(null, ['stripe_account' => $account]);
         } catch (ApiErrorException $e) {
             throw new moodle_exception('error_stripeapi', 'local_stripeconnect', '', null, $e->getMessage());
         }
 
-        $capabilities = $stripeaccount->configuration->recipient->capabilities->stripe_balance ?? null;
         $requirements = [];
         foreach ($stripeaccount->requirements->entries ?? [] as $entry) {
             if (in_array($entry->minimum_deadline->status ?? null, self::DUE_NOW, true)) {
@@ -229,8 +230,8 @@ final class express_account_service {
         $identity = $stripeaccount->identity ?? null;
         return new account_status(
             $account,
-            ($capabilities->stripe_transfers->status ?? null) === 'active',
-            ($capabilities->payouts->status ?? null) === 'active',
+            ($classic->capabilities->transfers ?? null) === 'active',
+            (bool)($classic->payouts_enabled ?? false),
             ($settings->payments->payouts->schedule->interval ?? null) === 'manual',
             $requirements,
             [

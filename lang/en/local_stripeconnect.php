@@ -26,10 +26,14 @@ defined('MOODLE_INTERNAL') || die();
 
 $string['accountsoverview'] = 'Stripe Connect accounts';
 $string['accountsoverview_desc'] = 'Stripe Connect settings of every payment account, for support. Read only: providers change them through their onboarding.';
+$string['cli_listensecret_invalid'] = 'The secret must start with whsec_ (shown by "stripe listen").';
+$string['cli_listensecret_saved'] = 'Signing secret of "stripe listen" stored for the platform and the Connect endpoint (test mode).';
 $string['cli_registerwebhooks_help'] = 'Registers the Stripe webhook endpoints of local_stripeconnect (one for platform events, one for Connect events) with the Stripe keys of a payment account. Safe to run repeatedly.
 
 Options:
 --paymentaccountid=ID  Payment account whose Stripe gateway keys are used (required)
+--listensecret=WHSEC   Test mode on a dev site without public URL: store the signing secret of "stripe listen"
+                       for both endpoints instead of registering them at Stripe
 -h, --help             Print this help
 
 Example:

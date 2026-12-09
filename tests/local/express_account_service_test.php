@@ -338,6 +338,12 @@ final class express_account_service_test extends \advanced_testcase {
                 'individual' => ['given_name' => 'Anna', 'surname' => 'Muster'],
             ],
         ]);
+        $this->http->respond('GET', '/v1/accounts/acct_1Provider', [
+            'id' => 'acct_1Provider',
+            'object' => 'account',
+            'capabilities' => ['transfers' => 'active'],
+            'payouts_enabled' => false,
+        ]);
         $this->http->respond('GET', self::BALANCESETTINGS, [
             'object' => 'balance_settings',
             'payments' => ['payouts' => ['schedule' => ['interval' => 'manual']]],
@@ -370,6 +376,7 @@ final class express_account_service_test extends \advanced_testcase {
     public function test_get_account_status_of_new_account(): void {
         $this->provider_account();
         $this->http->respond('GET', '/v2/core/accounts/acct_1Provider', ['id' => 'acct_1Provider', 'object' => 'v2.core.account']);
+        $this->http->respond('GET', '/v1/accounts/acct_1Provider', ['id' => 'acct_1Provider', 'object' => 'account']);
         $this->http->respond('GET', self::BALANCESETTINGS, ['object' => 'balance_settings']);
 
         $status = $this->service()->get_account_status('acct_1Provider');
@@ -379,6 +386,34 @@ final class express_account_service_test extends \advanced_testcase {
         $this->assertFalse($status->payoutsmanual);
         $this->assertSame([], $status->requirementsdue);
         $this->assertNull($status->businessdata['country']);
+    }
+
+    /**
+     * Transfers and payouts come from the same account object as account.updated, even if the v2 view still lags
+     * behind (sandbox test #2905: a stale v2 read overwrote an active account).
+     */
+    public function test_get_account_status_reads_capabilities_like_the_webhook(): void {
+        $this->provider_account();
+        $this->http->respond('GET', '/v2/core/accounts/acct_1Provider', [
+            'id' => 'acct_1Provider',
+            'object' => 'v2.core.account',
+            'configuration' => ['recipient' => ['capabilities' => ['stripe_balance' => [
+                'stripe_transfers' => ['status' => 'pending', 'status_details' => []],
+                'payouts' => ['status' => 'pending', 'status_details' => []],
+            ]]]],
+        ]);
+        $this->http->respond('GET', '/v1/accounts/acct_1Provider', [
+            'id' => 'acct_1Provider',
+            'object' => 'account',
+            'capabilities' => ['transfers' => 'active'],
+            'payouts_enabled' => true,
+        ]);
+        $this->http->respond('GET', self::BALANCESETTINGS, ['object' => 'balance_settings']);
+
+        $status = $this->service()->get_account_status('acct_1Provider');
+
+        $this->assertTrue($status->transfersactive);
+        $this->assertTrue($status->payoutsenabled);
     }
 
     /**

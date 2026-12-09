@@ -28,7 +28,7 @@ require(__DIR__ . '/../../../config.php');
 require_once($CFG->libdir . '/clilib.php');
 
 [$options, $unrecognized] = cli_get_params(
-    ['paymentaccountid' => null, 'help' => false],
+    ['paymentaccountid' => null, 'listensecret' => null, 'help' => false],
     ['h' => 'help']
 );
 
@@ -39,6 +39,24 @@ if ($unrecognized) {
 if ($options['help'] || empty($options['paymentaccountid'])) {
     cli_writeln(get_string('cli_registerwebhooks_help', 'local_stripeconnect'));
     exit($options['help'] ? 0 : 1);
+}
+
+// Dev sites without a public URL: events come through "stripe listen", which signs with its own secret.
+if (!empty($options['listensecret'])) {
+    $secret = trim((string)$options['listensecret']);
+    if (!str_starts_with($secret, 'whsec_')) {
+        cli_error(get_string('cli_listensecret_invalid', 'local_stripeconnect'));
+    }
+    $webhooks = \core\di::get(\local_stripeconnect\local\webhook_repository::class);
+    $endpoints = [
+        \local_stripeconnect\local\webhook_repository::ENDPOINT_PLATFORM,
+        \local_stripeconnect\local\webhook_repository::ENDPOINT_CONNECT,
+    ];
+    foreach ($endpoints as $endpoint) {
+        $webhooks->save($endpoint, false, 'stripe-cli-' . $endpoint, $secret, (int)$options['paymentaccountid']);
+    }
+    cli_writeln(get_string('cli_listensecret_saved', 'local_stripeconnect'));
+    exit(0);
 }
 
 $registrar = \core\di::get(\local_stripeconnect\local\webhook_registrar::class);

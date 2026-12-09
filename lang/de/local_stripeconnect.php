@@ -26,10 +26,14 @@ defined('MOODLE_INTERNAL') || die();
 
 $string['accountsoverview'] = 'Stripe-Connect-Konten';
 $string['accountsoverview_desc'] = 'Stripe-Connect-Einstellungen aller Zahlungskonten, für den Support. Nur lesend: Anbieter ändern sie über ihr Onboarding.';
+$string['cli_listensecret_invalid'] = 'Das Secret muss mit whsec_ beginnen (zeigt „stripe listen“ an).';
+$string['cli_listensecret_saved'] = 'Signatur-Secret von „stripe listen“ für den Plattform- und den Connect-Endpoint gespeichert (Testmodus).';
 $string['cli_registerwebhooks_help'] = 'Registriert die Stripe-Webhook-Endpoints von local_stripeconnect (einen für Plattform-Events, einen für Connect-Events) mit den Stripe-Keys eines Zahlungskontos. Kann gefahrlos mehrfach ausgeführt werden.
 
 Optionen:
 --paymentaccountid=ID  Zahlungskonto, dessen Stripe-Gateway-Keys verwendet werden (Pflicht)
+--listensecret=WHSEC   Testmodus auf einer Dev-Seite ohne öffentliche URL: Signatur-Secret von „stripe listen“
+                       für beide Endpoints speichern, statt sie bei Stripe zu registrieren
 -h, --help             Diese Hilfe anzeigen
 
 Beispiel:
