@@ -74,3 +74,4 @@ $string['state_disabled'] = 'Disabled';
 $string['state_enabled'] = 'Enabled';
 $string['stripeconnect:viewaccounts'] = 'View the Stripe Connect settings of payment accounts';
 $string['task_cleareventpayloads'] = 'Clear Stripe webhook payloads older than 30 days';
+$string['task_retryfeerefunds'] = 'Retry failed application fee refunds';

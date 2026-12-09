@@ -89,20 +89,22 @@ final class hooks_test extends \advanced_testcase {
     }
 
     /**
-     * The refund hook defaults to keeping the application fee (Stripe default).
+     * The refund hook defaults to keeping the application fee; the answer is an amount, never negative.
      */
     public function test_refund_application_fee_default_and_set(): void {
-        $hook = new refund_application_fee(7, '1234');
+        $hook = new refund_application_fee(7, '1234', 4000, 120);
 
         $this->assertSame(7, $hook->paymentaccountid);
         $this->assertSame('1234', $hook->identifier);
-        $this->assertFalse($hook->should_refund());
+        $this->assertSame(4000, $hook->refundamount);
+        $this->assertSame(120, $hook->feerefunded);
+        $this->assertSame(0, $hook->get_amount());
 
-        $hook->set_refund(true);
-        $this->assertTrue($hook->should_refund());
+        $hook->set_amount(300);
+        $this->assertSame(300, $hook->get_amount());
 
-        $hook->set_refund(false);
-        $this->assertFalse($hook->should_refund());
+        $hook->set_amount(-5);
+        $this->assertSame(0, $hook->get_amount());
     }
 
     /**
@@ -139,16 +141,16 @@ final class hooks_test extends \advanced_testcase {
      */
     public function test_hooks_can_be_answered_by_callbacks(): void {
         $this->redirectHook(application_fee::class, static fn(application_fee $hook) => $hook->set_fee(329));
-        $this->redirectHook(refund_application_fee::class, static fn(refund_application_fee $hook) => $hook->set_refund(true));
+        $this->redirectHook(refund_application_fee::class, static fn(refund_application_fee $hook) => $hook->set_amount(250));
         $this->redirectHook(excluded_payment_methods::class, static fn(excluded_payment_methods $hook) => $hook->exclude('paypal'));
         $manager = \core\di::get(\core\hook\manager::class);
 
         $fee = $manager->dispatch(new application_fee(7, 'local_shopping_cart', 'main', '1234', 100.0, 'EUR'));
-        $refund = $manager->dispatch(new refund_application_fee(7, '1234'));
+        $refund = $manager->dispatch(new refund_application_fee(7, '1234', 4000));
         $excluded = $manager->dispatch(new excluded_payment_methods(7, 'local_shopping_cart', 'main', '1234'));
 
         $this->assertSame(329, $fee->get_fee());
-        $this->assertTrue($refund->should_refund());
+        $this->assertSame(250, $refund->get_amount());
         $this->assertSame(['paypal'], $excluded->get_excluded());
     }
 }

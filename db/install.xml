@@ -111,7 +111,13 @@
         <FIELD NAME="amount" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="Refunded amount in cents"/>
         <FIELD NAME="currency" TYPE="char" LENGTH="3" NOTNULL="true" SEQUENCE="false" COMMENT="ISO currency code, upper case"/>
         <FIELD NAME="reversedamount" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Amount pulled back from the connected account, as computed by Stripe"/>
-        <FIELD NAME="applicationfeerefunded" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Application fee refunded with this refund, as computed by Stripe"/>
+        <FIELD NAME="applicationfeerefunded" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Application fee returned to the connected account for this refund (succeeded fee refund)"/>
+        <FIELD NAME="applicationfeeid" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Application fee of the charge (fee_...)"/>
+        <FIELD NAME="feeamount" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Application fee to refund for this refund, answer of the refund_application_fee hook"/>
+        <FIELD NAME="feerefundid" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Stripe application fee refund (fr_...)"/>
+        <FIELD NAME="feestatus" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="none" SEQUENCE="false" COMMENT="none, pending (to be retried) or succeeded"/>
+        <FIELD NAME="feeattempts" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Failed attempts of the fee refund"/>
+        <FIELD NAME="feeerror" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Last error of the fee refund"/>
         <FIELD NAME="reason" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Reason given by the caller"/>
         <FIELD NAME="status" TYPE="char" LENGTH="20" NOTNULL="true" SEQUENCE="false" COMMENT="pending, succeeded or failed"/>
         <FIELD NAME="failurereason" TYPE="char" LENGTH="255" NOTNULL="false" SEQUENCE="false" COMMENT="Stripe failure reason of a failed refund"/>
@@ -129,6 +135,7 @@
         <INDEX NAME="refundid" UNIQUE="true" FIELDS="refundid"/>
         <INDEX NAME="idempotencykey" UNIQUE="true" FIELDS="idempotencykey"/>
         <INDEX NAME="chargeid" UNIQUE="false" FIELDS="chargeid"/>
+        <INDEX NAME="feestatus" UNIQUE="false" FIELDS="feestatus"/>
       </INDEXES>
     </TABLE>
   </TABLES>

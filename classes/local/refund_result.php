@@ -19,7 +19,7 @@ namespace local_stripeconnect\local;
 use stdClass;
 
 /**
- * Result of refund_service::refund(); amounts as Stripe computed them, in cents.
+ * Result of refund_service::refund(); amounts in cents.
  *
  * @package    local_stripeconnect
  * @copyright  2026 Wunderbyte GmbH
@@ -44,8 +44,9 @@ final class refund_result {
      * @param string|null $refundid Stripe refund id, if a refund was created.
      * @param int $amount Refunded amount.
      * @param int $reversedamount Amount pulled back from the connected account.
-     * @param int $applicationfeerefunded Application fee refunded with this refund.
+     * @param int $applicationfeerefunded Application fee returned to the connected account for this refund.
      * @param string|null $error Stripe error message for failed refunds.
+     * @param int $applicationfeepending Application fee still to be refunded by the retry task.
      */
     public function __construct(
         /** @var string STATUS_... */
@@ -59,7 +60,9 @@ final class refund_result {
         /** @var int Application fee refunded with this refund. */
         public readonly int $applicationfeerefunded = 0,
         /** @var string|null Stripe error message. */
-        public readonly ?string $error = null
+        public readonly ?string $error = null,
+        /** @var int Application fee still to be refunded by the retry task. */
+        public readonly int $applicationfeepending = 0
     ) {
     }
 
@@ -76,7 +79,8 @@ final class refund_result {
             (int)$record->amount,
             (int)$record->reversedamount,
             (int)$record->applicationfeerefunded,
-            $record->failurereason
+            $record->failurereason,
+            ($record->feestatus ?? refund_repository::FEE_NONE) === refund_repository::FEE_PENDING ? (int)$record->feeamount : 0
         );
     }
 }

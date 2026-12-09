@@ -47,6 +47,9 @@ final class refund_service_test extends \advanced_testcase {
     /** @var string Stripe path for creating refunds. */
     private const REFUNDS = '/v1/refunds';
 
+    /** @var string Stripe path for refunds of the application fee fee_1. */
+    private const FEEREFUNDS = '/v1/application_fees/fee_1/refunds';
+
     /** @var string Stripe path for searching PaymentIntents. */
     private const SEARCH = '/v1/payment_intents/search';
 
@@ -80,22 +83,27 @@ final class refund_service_test extends \advanced_testcase {
     }
 
     /**
-     * An express refund pulls the provider share back and refunds the commission if the hook says so.
+     * An express refund pulls the provider share back without the fee, then returns the answered fee part separately.
      */
     public function test_express_full_refund_with_application_fee(): void {
         $paymentid = $this->paid_express_payment();
-        $this->redirectHook(refund_application_fee::class, static function (refund_application_fee $hook): void {
-            $hook->set_refund($hook->paymentaccountid === 7 && $hook->identifier === '1234');
+        $asked = [];
+        $this->redirectHook(refund_application_fee::class, static function (refund_application_fee $hook) use (&$asked): void {
+            $asked[] = [$hook->paymentaccountid, $hook->identifier, $hook->refundamount, $hook->feerefunded];
+            $hook->set_amount(600);
         });
-        $this->http->respond('POST', self::REFUNDS, $this->refund('re_1', 10000, 'succeeded', 9251, 749));
+        $this->http->respond('POST', self::REFUNDS, $this->refund('re_1', 10000, 'succeeded', 10000, 0));
+        $this->http->respond('POST', self::FEEREFUNDS, $this->fee_refund('fr_1', 600));
 
         $result = $this->service()->refund(7, 'local_shopping_cart', 'main', '1234', 10000, 'Option cancelled', 'key-1');
 
+        $this->assertSame([[7, '1234', 10000, 0]], $asked);
         $this->assertSame(refund_result::STATUS_SUCCEEDED, $result->status);
         $this->assertSame('re_1', $result->refundid);
         $this->assertSame(10000, $result->amount);
-        $this->assertSame(9251, $result->reversedamount);
-        $this->assertSame(749, $result->applicationfeerefunded);
+        $this->assertSame(10000, $result->reversedamount);
+        $this->assertSame(600, $result->applicationfeerefunded);
+        $this->assertSame(0, $result->applicationfeepending);
         $this->assertNull($result->error);
 
         $request = $this->http->requests_to('POST', self::REFUNDS)[0];
@@ -103,21 +111,29 @@ final class refund_service_test extends \advanced_testcase {
         $this->assertSame(10000, $request['params']['amount']);
         $this->assertSame('requested_by_customer', $request['params']['reason']);
         $this->assertSame('true', $request['params']['reverse_transfer']);
-        $this->assertSame('true', $request['params']['refund_application_fee']);
+        $this->assertSame('false', $request['params']['refund_application_fee']);
         $this->assertSame('Option cancelled', $request['params']['metadata']['reason']);
         $this->assertSame((string)$paymentid, $request['params']['metadata']['stripeconnect_paymentid']);
         $this->assertContains('Idempotency-Key: key-1', $request['headers']);
 
         $row = $this->refunds->find_by_refundid('re_1');
+        $feerequest = $this->http->requests_to('POST', self::FEEREFUNDS)[0];
+        $this->assertSame(600, $feerequest['params']['amount']);
+        $this->assertSame((string)$row->id, $feerequest['params']['metadata']['stripeconnect_refundid']);
+        $this->assertContains('Idempotency-Key: key-1-fee-0', $feerequest['headers']);
+
         $this->assertSame($paymentid, (int)$row->paymentid);
-        $this->assertSame(9251, (int)$row->reversedamount);
-        $this->assertSame(749, (int)$row->applicationfeerefunded);
+        $this->assertSame(10000, (int)$row->reversedamount);
+        $this->assertSame(600, (int)$row->applicationfeerefunded);
+        $this->assertSame('fee_1', $row->applicationfeeid);
+        $this->assertSame('fr_1', $row->feerefundid);
+        $this->assertSame(refund_repository::FEE_SUCCEEDED, $row->feestatus);
         $this->assertSame('key-1', $row->idempotencykey);
         $this->assertSame(refund_repository::STATUS_SUCCEEDED, $row->status);
     }
 
     /**
-     * Without a hook answer the platform keeps the commission.
+     * Without a hook answer the platform keeps the whole fee; no fee refund is made.
      */
     public function test_express_partial_refund_keeps_application_fee(): void {
         $this->paid_express_payment();
@@ -130,24 +146,106 @@ final class refund_service_test extends \advanced_testcase {
         $request = $this->http->requests_to('POST', self::REFUNDS)[0];
         $this->assertSame('false', $request['params']['refund_application_fee']);
         $this->assertSame('true', $request['params']['reverse_transfer']);
+        $this->assertSame([], $this->http->requests_to('POST', self::FEEREFUNDS));
+        $this->assertSame(refund_repository::FEE_NONE, $this->refunds->find_by_refundid('re_1')->feestatus);
     }
 
     /**
-     * Stripe reports the application fee refunded in total; each refund stores its own part.
+     * A second refund is told the fee claimed before, and never returns more than is left of the fee.
      */
-    public function test_second_refund_stores_its_part_of_the_application_fee(): void {
+    public function test_second_refund_capped_at_fee_left(): void {
         $this->paid_express_payment();
-        $this->redirectHook(refund_application_fee::class, static fn(refund_application_fee $hook) => $hook->set_refund(true));
+        $asked = [];
+        $this->redirectHook(refund_application_fee::class, static function (refund_application_fee $hook) use (&$asked): void {
+            $asked[] = $hook->feerefunded;
+            $hook->set_amount(500);
+        });
         $this->http->respond_sequence('POST', self::REFUNDS, [
-            $this->refund('re_1', 4000, 'succeeded', 3700, 300),
-            $this->refund('re_2', 4000, 'succeeded', 3700, 600),
+            $this->refund('re_1', 4000, 'succeeded', 4000, 0),
+            $this->refund('re_2', 4000, 'succeeded', 4000, 500),
         ]);
+        $this->http->respond_sequence('POST', self::FEEREFUNDS, [$this->fee_refund('fr_1', 500), $this->fee_refund('fr_2', 249)]);
 
         $this->service()->refund(7, 'local_shopping_cart', 'main', '1234', 4000, 'First', 'key-1');
         $second = $this->service()->refund(7, 'local_shopping_cart', 'main', '1234', 4000, 'Second', 'key-2');
 
-        $this->assertSame(300, $second->applicationfeerefunded);
-        $this->assertSame(300, (int)$this->refunds->find_by_refundid('re_2')->applicationfeerefunded);
+        $this->assertSame([0, 500], $asked);
+        $this->assertSame(249, $this->http->requests_to('POST', self::FEEREFUNDS)[1]['params']['amount']);
+        $this->assertSame(249, $second->applicationfeerefunded);
+    }
+
+    /**
+     * A failed fee refund keeps the customer refund; the fee stays pending and the task retries it with a new key.
+     */
+    public function test_failed_fee_refund_is_retried(): void {
+        $this->paid_express_payment();
+        $this->redirectHook(refund_application_fee::class, static fn(refund_application_fee $hook) => $hook->set_amount(600));
+        $this->http->respond('POST', self::REFUNDS, $this->refund('re_1', 10000, 'succeeded', 10000, 0));
+        $this->http->respond('POST', self::FEEREFUNDS, \Stripe\Exception\InvalidRequestException::factory(
+            'Insufficient funds in the platform balance.',
+            400,
+            null,
+            null,
+            null,
+            'balance_insufficient'
+        ));
+
+        $result = $this->service()->refund(7, 'local_shopping_cart', 'main', '1234', 10000, 'Cancelled', 'key-1');
+
+        $this->assertSame(refund_result::STATUS_SUCCEEDED, $result->status);
+        $this->assertSame(0, $result->applicationfeerefunded);
+        $this->assertSame(600, $result->applicationfeepending);
+        $row = $this->refunds->find_by_refundid('re_1');
+        $this->assertSame(refund_repository::FEE_PENDING, $row->feestatus);
+        $this->assertSame(1, (int)$row->feeattempts);
+        $this->assertStringContainsString('balance_insufficient', $row->feeerror);
+
+        $this->http->respond('GET', self::FEEREFUNDS, $this->fee_refund_list([]));
+        $this->http->respond('POST', self::FEEREFUNDS, $this->fee_refund('fr_1', 600));
+        $this->assertSame(0, $this->service()->retry_pending_fees());
+
+        $requests = $this->http->requests_to('POST', self::FEEREFUNDS);
+        $this->assertCount(2, $requests);
+        $this->assertContains('Idempotency-Key: key-1-fee-1', $requests[1]['headers']);
+        $row = $this->refunds->find_by_refundid('re_1');
+        $this->assertSame(refund_repository::FEE_SUCCEEDED, $row->feestatus);
+        $this->assertSame(600, (int)$row->applicationfeerefunded);
+        $this->assertSame(600, refund_result::from_record($row)->applicationfeerefunded);
+    }
+
+    /**
+     * A fee refund whose answer got lost is found at Stripe by its metadata and not made twice.
+     */
+    public function test_retry_finds_lost_fee_refund(): void {
+        $this->paid_express_payment();
+        $this->redirectHook(refund_application_fee::class, static fn(refund_application_fee $hook) => $hook->set_amount(600));
+        $this->http->respond('POST', self::REFUNDS, $this->refund('re_1', 10000, 'succeeded', 10000, 0));
+        $this->http->respond('POST', self::FEEREFUNDS, new \Stripe\Exception\ApiConnectionException('Simulated network failure'));
+        $this->service()->refund(7, 'local_shopping_cart', 'main', '1234', 10000, 'Cancelled', 'key-1');
+        $row = $this->refunds->find_by_refundid('re_1');
+        $lost = array_merge($this->fee_refund('fr_lost', 600), ['metadata' => ['stripeconnect_refundid' => (string)$row->id]]);
+        $this->http->respond('GET', self::FEEREFUNDS, $this->fee_refund_list([$lost]));
+
+        $this->assertSame(0, $this->service()->retry_pending_fees());
+
+        $this->assertCount(1, $this->http->requests_to('POST', self::FEEREFUNDS));
+        $row = $this->refunds->find_by_refundid('re_1');
+        $this->assertSame('fr_lost', $row->feerefundid);
+        $this->assertSame(refund_repository::FEE_SUCCEEDED, $row->feestatus);
+    }
+
+    /**
+     * A failed customer refund returns no fee.
+     */
+    public function test_failed_refund_returns_no_fee(): void {
+        $this->paid_express_payment();
+        $this->redirectHook(refund_application_fee::class, static fn(refund_application_fee $hook) => $hook->set_amount(600));
+        $this->http->respond('POST', self::REFUNDS, $this->refund('re_1', 10000, 'failed', 0, 0));
+
+        $result = $this->service()->refund(7, 'local_shopping_cart', 'main', '1234', 10000, 'Cancelled', 'key-1');
+
+        $this->assertSame(refund_result::STATUS_FAILED, $result->status);
+        $this->assertSame([], $this->http->requests_to('POST', self::FEEREFUNDS));
     }
 
     /**
@@ -391,6 +489,28 @@ final class refund_service_test extends \advanced_testcase {
                 'amount' => $reversed,
             ],
         ];
+    }
+
+    /**
+     * Builds a Stripe application fee refund response.
+     *
+     * @param string $id Fee refund id.
+     * @param int $amount Refunded fee.
+     * @return array
+     */
+    private function fee_refund(string $id, int $amount): array {
+        return ['id' => $id, 'object' => 'fee_refund', 'amount' => $amount, 'currency' => 'eur', 'fee' => 'fee_1',
+            'metadata' => []];
+    }
+
+    /**
+     * Builds the list of the fee refunds of fee_1.
+     *
+     * @param array[] $refunds Fee refunds.
+     * @return array
+     */
+    private function fee_refund_list(array $refunds): array {
+        return ['object' => 'list', 'data' => $refunds, 'has_more' => false, 'url' => self::FEEREFUNDS];
     }
 
     /**

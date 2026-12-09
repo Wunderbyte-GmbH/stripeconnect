@@ -74,3 +74,4 @@ $string['state_disabled'] = 'Deaktiviert';
 $string['state_enabled'] = 'Aktiv';
 $string['stripeconnect:viewaccounts'] = 'Stripe-Connect-Einstellungen der Zahlungskonten ansehen';
 $string['task_cleareventpayloads'] = 'Stripe-Webhook-Inhalte älter als 30 Tage löschen';
+$string['task_retryfeerefunds'] = 'Fehlgeschlagene Rückerstattungen der Plattformgebühr wiederholen';

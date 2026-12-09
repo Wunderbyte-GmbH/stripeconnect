@@ -159,5 +159,29 @@ function xmldb_local_stripeconnect_upgrade($oldversion) {
         upgrade_plugin_savepoint(true, 2026112701, 'local', 'stripeconnect');
     }
 
+    if ($oldversion < 2026120900) {
+        // Application fee refunded separately, as an amount (#2631 after the plan decisions #2661).
+        $table = new xmldb_table('local_stripeconnect_refund');
+        $fields = [
+            new xmldb_field('applicationfeeid', XMLDB_TYPE_CHAR, '255', null, null, null, null, 'applicationfeerefunded'),
+            new xmldb_field('feeamount', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'applicationfeeid'),
+            new xmldb_field('feerefundid', XMLDB_TYPE_CHAR, '255', null, null, null, null, 'feeamount'),
+            new xmldb_field('feestatus', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, 'none', 'feerefundid'),
+            new xmldb_field('feeattempts', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'feestatus'),
+            new xmldb_field('feeerror', XMLDB_TYPE_CHAR, '255', null, null, null, null, 'feeattempts'),
+        ];
+        foreach ($fields as $field) {
+            if (!$dbman->field_exists($table, $field)) {
+                $dbman->add_field($table, $field);
+            }
+        }
+        $index = new xmldb_index('feestatus', XMLDB_INDEX_NOTUNIQUE, ['feestatus']);
+        if (!$dbman->index_exists($table, $index)) {
+            $dbman->add_index($table, $index);
+        }
+
+        upgrade_plugin_savepoint(true, 2026120900, 'local', 'stripeconnect');
+    }
+
     return true;
 }

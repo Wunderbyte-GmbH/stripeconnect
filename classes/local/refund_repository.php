@@ -33,6 +33,13 @@ final class refund_repository {
     /** @var string Refund failed or was canceled. */
     public const STATUS_FAILED = 'failed';
 
+    /** @var string No application fee to refund. */
+    public const FEE_NONE = 'none';
+    /** @var string Application fee refund still to be made (first attempt or retry). */
+    public const FEE_PENDING = 'pending';
+    /** @var string Application fee refunded. */
+    public const FEE_SUCCEEDED = 'succeeded';
+
     /** @var string[] Valid statuses. */
     private const STATUSES = [self::STATUS_PENDING, self::STATUS_SUCCEEDED, self::STATUS_FAILED];
 
@@ -57,6 +64,8 @@ final class refund_repository {
      * @param string $status STATUS_PENDING, STATUS_SUCCEEDED or STATUS_FAILED.
      * @param string $idempotencykey Idempotency key of the caller.
      * @param bool $livemode Whether a live key was used.
+     * @param string|null $applicationfeeid Application fee of the charge (fee_...).
+     * @param int $feeamount Application fee still to refund for this refund; > 0 makes the fee refund pending.
      * @return int Id of the new row.
      * @throws \coding_exception If a value is invalid.
      */
@@ -75,12 +84,14 @@ final class refund_repository {
         ?string $reason,
         string $status,
         string $idempotencykey,
-        bool $livemode
+        bool $livemode,
+        ?string $applicationfeeid = null,
+        int $feeamount = 0
     ): int {
         global $DB;
 
         $currency = strtoupper($currency);
-        if ($amount <= 0 || $reversedamount < 0 || $applicationfeerefunded < 0) {
+        if ($amount <= 0 || $reversedamount < 0 || $applicationfeerefunded < 0 || $feeamount < 0) {
             throw new \coding_exception("Invalid refund amounts {$amount}/{$reversedamount}/{$applicationfeerefunded}.");
         }
         if (!preg_match('/^[A-Z]{3}$/', $currency)) {
@@ -108,6 +119,12 @@ final class refund_repository {
             'status' => $status,
             'idempotencykey' => $idempotencykey,
             'livemode' => $livemode ? 1 : 0,
+            'applicationfeeid' => $applicationfeeid,
+            'feeamount' => $feeamount,
+            'feerefundid' => null,
+            'feestatus' => $feeamount > 0 ? self::FEE_PENDING : self::FEE_NONE,
+            'feeattempts' => 0,
+            'feeerror' => null,
             'timecreated' => $now,
             'timemodified' => $now,
         ]);
@@ -171,6 +188,77 @@ final class refund_repository {
             'SELECT COALESCE(SUM(applicationfeerefunded), 0) FROM {' . self::TABLE . '} WHERE chargeid = :chargeid',
             ['chargeid' => $chargeid]
         );
+    }
+
+    /**
+     * Application fee refunded or still to be refunded for a charge: the claims of all its refunds.
+     *
+     * @param string $chargeid
+     * @return int Cents.
+     */
+    public function applicationfee_claimed_for_charge(string $chargeid): int {
+        global $DB;
+        return (int)$DB->get_field_sql(
+            'SELECT COALESCE(SUM(feeamount), 0) FROM {' . self::TABLE . '} WHERE chargeid = :chargeid AND feestatus <> :none',
+            ['chargeid' => $chargeid, 'none' => self::FEE_NONE]
+        );
+    }
+
+    /**
+     * Refunds whose application fee refund is still to be made.
+     *
+     * @return stdClass[]
+     */
+    public function find_pending_fee_refunds(): array {
+        global $DB;
+        return array_values($DB->get_records(self::TABLE, ['feestatus' => self::FEE_PENDING], 'id'));
+    }
+
+    /**
+     * Returns a refund row.
+     *
+     * @param int $id
+     * @return stdClass
+     */
+    public function get(int $id): stdClass {
+        global $DB;
+        return $DB->get_record(self::TABLE, ['id' => $id], '*', MUST_EXIST);
+    }
+
+    /**
+     * Records the application fee refund Stripe made.
+     *
+     * @param int $id Refund row id.
+     * @param string $feerefundid Stripe application fee refund (fr_...).
+     * @param int $amount Refunded fee in cents.
+     */
+    public function fee_succeeded(int $id, string $feerefundid, int $amount): void {
+        global $DB;
+        $DB->update_record(self::TABLE, (object)[
+            'id' => $id,
+            'feerefundid' => $feerefundid,
+            'feestatus' => self::FEE_SUCCEEDED,
+            'applicationfeerefunded' => $amount,
+            'feeerror' => null,
+            'timemodified' => time(),
+        ]);
+    }
+
+    /**
+     * Counts a failed application fee refund; it stays pending for the retry task.
+     *
+     * @param int $id Refund row id.
+     * @param string $error Stripe error.
+     */
+    public function fee_failed(int $id, string $error): void {
+        global $DB;
+        $attempts = (int)$DB->get_field(self::TABLE, 'feeattempts', ['id' => $id], MUST_EXIST);
+        $DB->update_record(self::TABLE, (object)[
+            'id' => $id,
+            'feeattempts' => $attempts + 1,
+            'feeerror' => \core_text::substr($error, 0, 255),
+            'timemodified' => time(),
+        ]);
     }
 
     /**

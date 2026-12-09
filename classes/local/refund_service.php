@@ -29,9 +29,11 @@ require_once($CFG->dirroot . '/payment/gateway/stripe/.extlib/stripe-php/init.ph
 /**
  * Refunds paygw_stripe payments to the original payment method.
  *
- * Express payments (row in local_stripeconnect_payment) are refunded with reverse_transfer and the
- * refund_application_fee hook; platform payments are found by the metadata paygw_stripe puts on the
- * PaymentIntent and refunded plainly.
+ * Express payments (row in local_stripeconnect_payment) are refunded with reverse_transfer and without the
+ * application fee; then the amount the refund_application_fee hook answers is returned to the connected account by a
+ * partial application fee refund (#2631, plan decisions #2661). A failed fee refund stays pending and is retried by
+ * the task retry_fee_refunds. Platform payments are found by the metadata paygw_stripe puts on the PaymentIntent
+ * and refunded plainly.
  *
  * @package    local_stripeconnect
  * @copyright  2026 Wunderbyte GmbH
@@ -95,7 +97,8 @@ final class refund_service {
         try {
             $client = $this->clients->get_client($paymentaccountid);
             $payment = $this->payments->find_paid($component, $paymentarea, $itemid);
-            if ($payment !== null && (int)$payment->paymentaccountid === $paymentaccountid) {
+            $express = $payment !== null && (int)$payment->paymentaccountid === $paymentaccountid;
+            if ($express) {
                 if ($payment->status === payment_repository::STATUS_DISPUTED) {
                     return new refund_result(refund_result::STATUS_DISPUTED);
                 }
@@ -103,7 +106,7 @@ final class refund_service {
                 $chargeid = (string)$payment->chargeid;
                 $params = [
                     'reverse_transfer' => true,
-                    'refund_application_fee' => $this->refund_application_fee($paymentaccountid, $itemid),
+                    'refund_application_fee' => false,
                     'metadata' => $metadata + ['stripeconnect_paymentid' => (string)$paymentid],
                     'expand' => ['transfer_reversal', 'charge.application_fee'],
                 ];
@@ -132,11 +135,22 @@ final class refund_service {
 
         $status = self::map_status((string)$refund->status);
         $reversed = (int)($refund->transfer_reversal->amount ?? 0);
-        $feerefunded = 0;
+        $feeid = null;
+        $feeleft = null;
         $fee = $refund->charge->application_fee ?? null;
         if ($fee instanceof StripeObject) {
-            // Stripe reports the fee refunded in total; this refund's part is the difference to the stored refunds.
-            $feerefunded = max(0, (int)$fee->amount_refunded - $this->refunds->applicationfee_refunded_for_charge($chargeid));
+            $feeid = (string)$fee->id;
+            $feeleft = (int)$fee->amount - (int)$fee->amount_refunded;
+        } else if ($express && !empty($payment->applicationfeeid)) {
+            $feeid = (string)$payment->applicationfeeid;
+        }
+        $feeamount = 0;
+        if ($express && $feeid !== null && $status !== refund_repository::STATUS_FAILED) {
+            $claimed = $this->refunds->applicationfee_claimed_for_charge($chargeid);
+            $feeamount = $this->fee_to_refund($paymentaccountid, $itemid, (int)$refund->amount, $claimed);
+            if ($feeleft !== null) {
+                $feeamount = min($feeamount, max(0, $feeleft - $this->pending_fee_for_charge($chargeid)));
+            }
         }
 
         $id = $this->refunds->create(
@@ -150,30 +164,111 @@ final class refund_service {
             (int)$refund->amount,
             (string)$refund->currency,
             $reversed,
-            $feerefunded,
+            0,
             $reason,
             $status,
             $idempotencykey,
-            $this->clients->is_livemode($paymentaccountid)
+            $this->clients->is_livemode($paymentaccountid),
+            $feeid,
+            $feeamount
         );
         $failurereason = $refund->failure_reason ?? null;
         if ($status === refund_repository::STATUS_FAILED && $failurereason !== null) {
             $this->refunds->update_status($id, $status, (string)$failurereason);
         }
-        return new refund_result($status, (string)$refund->id, (int)$refund->amount, $reversed, $feerefunded, $failurereason);
+        if ($feeamount > 0) {
+            $this->refund_fee($this->refunds->get($id), false);
+        }
+        return refund_result::from_record($this->refunds->get($id));
     }
 
     /**
-     * Asks local_marketplace whether the application fee is refunded pro rata.
+     * Retries the application fee refunds that failed before (task retry_fee_refunds).
+     *
+     * Before a new attempt Stripe is asked whether an earlier attempt went through although its answer got lost.
+     *
+     * @return int Number of fee refunds still pending.
+     */
+    public function retry_pending_fees(): int {
+        $left = 0;
+        foreach ($this->refunds->find_pending_fee_refunds() as $row) {
+            if (!$this->refund_fee($row, true)) {
+                $left++;
+            }
+        }
+        return $left;
+    }
+
+    /**
+     * Returns the stored fee amount of a refund row to the connected account.
+     *
+     * Each attempt has its own idempotency key, because Stripe keeps refused results under a key; the refund row id
+     * goes to the metadata, so a retry finds an attempt whose answer got lost.
+     *
+     * @param \stdClass $row Refund row with feestatus pending.
+     * @param bool $lookup Whether to look for an earlier attempt at Stripe first.
+     * @return bool Whether the fee is refunded now.
+     */
+    private function refund_fee(\stdClass $row, bool $lookup): bool {
+        if (empty($row->applicationfeeid)) {
+            $this->refunds->fee_failed((int)$row->id, 'no application fee id');
+            return false;
+        }
+        try {
+            $client = $this->clients->get_client((int)$row->paymentaccountid);
+            if ($lookup) {
+                $refunds = $client->applicationFees->allRefunds((string)$row->applicationfeeid, ['limit' => 100]);
+                foreach ($refunds->data as $existing) {
+                    if (($existing->metadata['stripeconnect_refundid'] ?? null) === (string)$row->id) {
+                        $this->refunds->fee_succeeded((int)$row->id, (string)$existing->id, (int)$existing->amount);
+                        return true;
+                    }
+                }
+            }
+            $feerefund = $client->applicationFees->createRefund(
+                (string)$row->applicationfeeid,
+                ['amount' => (int)$row->feeamount, 'metadata' => ['stripeconnect_refundid' => (string)$row->id]],
+                ['idempotency_key' => $row->idempotencykey . '-fee-' . (int)$row->feeattempts]
+            );
+        } catch (ApiErrorException $e) {
+            $this->refunds->fee_failed((int)$row->id, trim($e->getStripeCode() . ' ' . $e->getMessage()));
+            return false;
+        }
+        $this->refunds->fee_succeeded((int)$row->id, (string)$feerefund->id, (int)$feerefund->amount);
+        return true;
+    }
+
+    /**
+     * Asks local_marketplace how much of the application fee goes back to the provider with this refund.
      *
      * @param int $paymentaccountid
      * @param string $itemid
-     * @return bool
+     * @param int $refundamount Refunded to the customer, in cents.
+     * @param int $claimed Fee already refunded or pending for the charge, in cents.
+     * @return int Cents.
      */
-    private function refund_application_fee(int $paymentaccountid, string $itemid): bool {
-        $hook = new refund_application_fee($paymentaccountid, $itemid);
+    private function fee_to_refund(int $paymentaccountid, string $itemid, int $refundamount, int $claimed): int {
+        $hook = new refund_application_fee($paymentaccountid, $itemid, $refundamount, $claimed);
         \core\di::get(\core\hook\manager::class)->dispatch($hook);
-        return $hook->should_refund();
+        return $hook->get_amount();
+    }
+
+    /**
+     * Fee claimed by refunds of a charge whose fee refund has not reached Stripe yet.
+     *
+     * Stripe's amount_refunded only counts fee refunds already made; pending ones must be kept free as well.
+     *
+     * @param string $chargeid
+     * @return int Cents.
+     */
+    private function pending_fee_for_charge(string $chargeid): int {
+        $pending = 0;
+        foreach ($this->refunds->find_pending_fee_refunds() as $row) {
+            if ($row->chargeid === $chargeid) {
+                $pending += (int)$row->feeamount;
+            }
+        }
+        return $pending;
     }
 
     /**
