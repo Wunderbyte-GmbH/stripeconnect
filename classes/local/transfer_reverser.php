@@ -78,8 +78,27 @@ final class transfer_reverser {
                 ['idempotency_key' => $idempotencykey]
             );
         } catch (ApiErrorException $e) {
-            return new reversal_result(reversal_result::STATUS_FAILED, error: $e->getMessage(), errorcode: $e->getStripeCode());
+            return new reversal_result(
+                reversal_result::STATUS_FAILED,
+                error: $e->getMessage(),
+                errorcode: $e->getStripeCode(),
+                uncertain: (int)$e->getHttpStatus() === 0 || (int)$e->getHttpStatus() >= 500
+            );
         }
         return new reversal_result(reversal_result::STATUS_OK, (string)$reversal->id, (int)$reversal->amount);
+    }
+    /**
+     * How much of a transfer was pulled back so far, also outside this plugin (e.g. in the Stripe Dashboard).
+     *
+     * @param int $paymentaccountid Payment account whose keys made the transfer.
+     * @param string $transferid Stripe transfer (tr_...).
+     * @return int|null Cents, null if Stripe did not answer.
+     */
+    public function reversed_amount(int $paymentaccountid, string $transferid): ?int {
+        try {
+            return (int)$this->clients->get_client($paymentaccountid)->transfers->retrieve($transferid)->amount_reversed;
+        } catch (ApiErrorException $e) {
+            return null;
+        }
     }
 }

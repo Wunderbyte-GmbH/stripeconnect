@@ -33,7 +33,8 @@ require_once($CFG->dirroot . '/payment/gateway/stripe/.extlib/stripe-php/init.ph
  * application fee; then the amount the refund_application_fee hook answers is returned to the connected account by a
  * partial application fee refund (#2631, plan decisions #2661). A failed fee refund stays pending and is retried by
  * the task retry_fee_refunds. Platform payments are found by the metadata paygw_stripe puts on the PaymentIntent
- * and refunded plainly.
+ * and refunded plainly. If that PaymentIntent turns out to be an express payment whose webhook got lost, its payment
+ * row is completed first, so the provider's share is pulled back as well (#2650).
  *
  * @package    local_stripeconnect
  * @copyright  2026 Wunderbyte GmbH
@@ -97,6 +98,20 @@ final class refund_service {
         try {
             $client = $this->clients->get_client($paymentaccountid);
             $payment = $this->payments->find_paid($component, $paymentarea, $itemid);
+            $intent = null;
+            if ($payment === null || (int)$payment->paymentaccountid !== $paymentaccountid) {
+                $intent = $this->find_paid_intent($client, $component, $paymentarea, $itemid);
+                if ($intent === null && $this->has_open_checkout($paymentaccountid, $component, $paymentarea, $itemid)) {
+                    // Maybe paid a moment ago and not searchable yet: the caller tries again.
+                    return new refund_result(refund_result::STATUS_FAILED, error: 'checkout not confirmed by Stripe yet');
+                }
+                if ($intent !== null && self::is_express_intent($intent)) {
+                    $payment = $this->complete_payment($intent, $paymentaccountid, $itemid);
+                    if ($payment === null) {
+                        return new refund_result(refund_result::STATUS_FAILED, error: 'express payment without payment row');
+                    }
+                }
+            }
             $express = $payment !== null && (int)$payment->paymentaccountid === $paymentaccountid;
             if ($express) {
                 if ($payment->status === payment_repository::STATUS_DISPUTED) {
@@ -111,8 +126,8 @@ final class refund_service {
                     'expand' => ['transfer_reversal', 'charge.application_fee'],
                 ];
             } else {
-                $charge = $this->find_platform_charge($client, $component, $paymentarea, $itemid);
-                if ($charge === null) {
+                $charge = $intent->latest_charge ?? null;
+                if (!$charge instanceof StripeObject) {
                     return new refund_result(refund_result::STATUS_NOTFOUND);
                 }
                 if (!empty($charge->disputed)) {
@@ -272,7 +287,7 @@ final class refund_service {
     }
 
     /**
-     * Finds the charge of a platform payment by the metadata paygw_stripe put on the PaymentIntent.
+     * Finds the paid PaymentIntent of a payable by the metadata paygw_stripe put on it, with its latest charge.
      *
      * Stripe's search index can lag up to about a minute behind a new payment.
      *
@@ -282,7 +297,7 @@ final class refund_service {
      * @param string $itemid
      * @return StripeObject|null
      */
-    private function find_platform_charge(
+    private function find_paid_intent(
         StripeClient $client,
         string $component,
         string $paymentarea,
@@ -293,8 +308,76 @@ final class refund_service {
             " AND metadata['itemid']:'" . self::quote($itemid) . "'" .
             " AND status:'succeeded'";
         $result = $client->paymentIntents->search(['query' => $query, 'expand' => ['data.latest_charge']]);
-        $charge = $result->data[0]->latest_charge ?? null;
-        return $charge instanceof StripeObject ? $charge : null;
+        $intent = $result->data[0] ?? null;
+        return $intent instanceof StripeObject ? $intent : null;
+    }
+
+    /**
+     * Whether a payment went to a connected account, so a plain refund would leave the money there.
+     *
+     * @param StripeObject $intent PaymentIntent with expanded latest_charge.
+     * @return bool
+     */
+    private static function is_express_intent(StripeObject $intent): bool {
+        return !empty($intent->metadata->stripeconnect_paymentid)
+            || !empty($intent->transfer_data)
+            || !empty($intent->latest_charge->transfer);
+    }
+
+    /**
+     * Completes the payment row of a paid express payment, as the lost checkout.session.completed event would have.
+     *
+     * @param StripeObject $intent Paid PaymentIntent with expanded latest_charge.
+     * @param int $paymentaccountid
+     * @param string $itemid
+     * @return \stdClass|null The completed row; null if none fits, then nothing may be refunded automatically.
+     */
+    private function complete_payment(StripeObject $intent, int $paymentaccountid, string $itemid): ?\stdClass {
+        $id = (string)($intent->metadata->stripeconnect_paymentid ?? '');
+        $charge = $intent->latest_charge ?? null;
+        $row = ctype_digit($id) ? $this->payments->get((int)$id) : null;
+        if (
+            $row === null
+            || !$charge instanceof StripeObject
+            || (int)$row->paymentaccountid !== $paymentaccountid
+            || (string)$row->itemid !== $itemid
+            || (bool)$row->livemode !== $this->clients->is_livemode($paymentaccountid)
+        ) {
+            return null;
+        }
+        try {
+            $this->payments->record_stripe_ids(
+                (int)$row->id,
+                ['paymentintentid' => stripe_ids::of($intent)] + stripe_ids::of_charge($charge)
+            );
+        } catch (\coding_exception $e) {
+            // The row belongs to another Stripe payment.
+            return null;
+        }
+        if (!$this->payments->change_status((int)$row->id, payment_repository::STATUS_SUCCEEDED)) {
+            return null;
+        }
+        if (!empty($charge->disputed)) {
+            $this->payments->change_status((int)$row->id, payment_repository::STATUS_DISPUTED);
+        }
+        return $this->payments->get((int)$row->id);
+    }
+
+    /**
+     * Whether a recent express checkout of the payable is still waiting for its confirmation.
+     *
+     * @param int $paymentaccountid
+     * @param string $component
+     * @param string $paymentarea
+     * @param string $itemid
+     * @return bool
+     */
+    private function has_open_checkout(int $paymentaccountid, string $component, string $paymentarea, string $itemid): bool {
+        $row = $this->payments->find_latest_checkout($component, $paymentarea, $itemid);
+        return $row !== null
+            && $row->status === payment_repository::STATUS_OPEN
+            && (int)$row->paymentaccountid === $paymentaccountid
+            && (int)$row->timecreated > time() - DAYSECS;
     }
 
     /**

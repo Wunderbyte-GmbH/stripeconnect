@@ -109,6 +109,7 @@ final class transfer_reverser_test extends \advanced_testcase {
         $this->assertNull($result->reversalid);
         $this->assertSame(0, $result->amount);
         $this->assertSame('balance_insufficient', $result->errorcode);
+        $this->assertFalse($result->uncertain, 'a clear no');
         $this->assertStringContainsString('Insufficient funds', $result->error);
     }
 
@@ -122,6 +123,20 @@ final class transfer_reverser_test extends \advanced_testcase {
 
         $this->assertSame(reversal_result::STATUS_FAILED, $result->status);
         $this->assertNull($result->errorcode);
+        $this->assertTrue($result->uncertain, 'Stripe may have made it');
+    }
+
+    /**
+     * The amount pulled back so far is read from Stripe; without answer it is unknown.
+     */
+    public function test_reversed_amount(): void {
+        $this->http->respond('GET', '/v1/transfers/tr_1', [
+            'id' => 'tr_1', 'object' => 'transfer', 'amount' => 2500, 'amount_reversed' => 700,
+        ]);
+        $this->assertSame(700, $this->reverser()->reversed_amount(7, 'tr_1'));
+
+        $this->http->respond('GET', '/v1/transfers/tr_1', new \Stripe\Exception\ApiConnectionException('Down'));
+        $this->assertNull($this->reverser()->reversed_amount(7, 'tr_1'));
     }
 
     /**

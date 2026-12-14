@@ -37,6 +37,8 @@ final class reversal_result {
      * @param int $amount Reversed amount.
      * @param string|null $error Stripe error message.
      * @param string|null $errorcode Stripe error code.
+     * @param bool $uncertain Failed without clear answer (network, Stripe outage): the reversal may exist at Stripe, so
+     *     the caller has to repeat it with the same idempotency key and amount.
      */
     public function __construct(
         /** @var string STATUS_OK or STATUS_FAILED. */
@@ -48,7 +50,9 @@ final class reversal_result {
         /** @var string|null Stripe error message. */
         public readonly ?string $error = null,
         /** @var string|null Stripe error code. */
-        public readonly ?string $errorcode = null
+        public readonly ?string $errorcode = null,
+        /** @var bool Failed without clear answer; the reversal may exist at Stripe. */
+        public readonly bool $uncertain = false
     ) {
     }
 }

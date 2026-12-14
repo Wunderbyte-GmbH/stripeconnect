@@ -19,6 +19,7 @@ namespace local_stripeconnect\local\webhook;
 use local_stripeconnect\local\client_provider;
 use local_stripeconnect\local\event_store;
 use local_stripeconnect\local\payment_repository;
+use local_stripeconnect\local\stripe_ids;
 use stdClass;
 use Stripe\Event;
 use Stripe\StripeObject;
@@ -74,7 +75,7 @@ final class checkout_session_handler implements event_handler {
 
         $ids = [
             'checkoutsessionid' => (string)$session->id,
-            'paymentintentid' => self::id_of($session->payment_intent ?? null),
+            'paymentintentid' => stripe_ids::of($session->payment_intent ?? null),
         ];
         $status = self::target_status($event->type, (string)($session->payment_status ?? ''));
         if ($status === payment_repository::STATUS_SUCCEEDED && $ids['paymentintentid'] !== null) {
@@ -142,26 +143,6 @@ final class checkout_session_handler implements event_handler {
             ['expand' => ['latest_charge']]
         );
         $charge = $intent->latest_charge ?? null;
-        if (!$charge instanceof StripeObject) {
-            return [];
-        }
-        return [
-            'chargeid' => self::id_of($charge),
-            'transferid' => self::id_of($charge->transfer ?? null),
-            'applicationfeeid' => self::id_of($charge->application_fee ?? null),
-        ];
-    }
-
-    /**
-     * Id of an expandable Stripe field (id string or expanded object).
-     *
-     * @param mixed $value
-     * @return string|null
-     */
-    private static function id_of($value): ?string {
-        if ($value instanceof StripeObject) {
-            return $value->id ?? null;
-        }
-        return is_string($value) && $value !== '' ? $value : null;
+        return $charge instanceof StripeObject ? stripe_ids::of_charge($charge) : [];
     }
 }

@@ -343,6 +343,84 @@ final class refund_service_test extends \advanced_testcase {
     }
 
     /**
+     * The webhook of a paid express checkout got lost: the payment row is completed from Stripe before the refund, so
+     * the provider's share is pulled back and the fee part returned (#2650).
+     */
+    public function test_lost_webhook_is_made_up_before_refund(): void {
+        $paymentid = $this->open_express_payment();
+        $this->redirectHook(refund_application_fee::class, static fn(refund_application_fee $hook) => $hook->set_amount(600));
+        $this->http->respond('GET', self::SEARCH, $this->search_result([$this->express_paymentintent($paymentid)]));
+        $this->http->respond('POST', self::REFUNDS, $this->refund('re_1', 10000, 'succeeded', 10000, 0));
+        $this->http->respond('POST', self::FEEREFUNDS, $this->fee_refund('fr_1', 600));
+
+        $result = $this->service()->refund(7, 'local_shopping_cart', 'main', '1234', 10000, 'Cancelled', 'key-1');
+
+        $this->assertSame(refund_result::STATUS_SUCCEEDED, $result->status);
+        $this->assertSame([10000, 600], [$result->reversedamount, $result->applicationfeerefunded]);
+        $request = $this->http->requests_to('POST', self::REFUNDS)[0]['params'];
+        $this->assertSame(['ch_1', 'true'], [$request['charge'], $request['reverse_transfer']]);
+        $row = $this->payments->get($paymentid);
+        $this->assertSame(payment_repository::STATUS_SUCCEEDED, $row->status);
+        $this->assertSame(
+            ['pi_1', 'ch_1', 'tr_1', 'fee_1'],
+            [$row->paymentintentid, $row->chargeid, $row->transferid, $row->applicationfeeid]
+        );
+        $this->assertSame($paymentid, (int)$this->refunds->find_by_refundid('re_1')->paymentid);
+    }
+
+    /**
+     * An express payment without a fitting payment row is never refunded plainly: the provider would keep the money.
+     */
+    public function test_express_payment_without_row_is_not_refunded(): void {
+        $paymentid = $this->open_express_payment();
+        $foreign = $this->express_paymentintent($paymentid);
+        $foreign['metadata'] = ['stripeconnect_paymentid' => '999999'];
+        $nometadata = $this->express_paymentintent($paymentid);
+        $nometadata['metadata'] = [];
+        $this->http->respond_sequence('GET', self::SEARCH, [$this->search_result([$foreign]), $this->search_result([$nometadata])]);
+
+        foreach (['key-1', 'key-2'] as $key) {
+            $result = $this->service()->refund(7, 'local_shopping_cart', 'main', '1234', 10000, 'Cancelled', $key);
+            $this->assertSame(refund_result::STATUS_FAILED, $result->status);
+        }
+
+        $this->assertSame([], $this->http->requests_to('POST', self::REFUNDS));
+        $this->assertSame(payment_repository::STATUS_OPEN, $this->payments->get($paymentid)->status);
+    }
+
+    /**
+     * A lost webhook does not hide a dispute.
+     */
+    public function test_lost_webhook_of_disputed_payment(): void {
+        $paymentid = $this->open_express_payment();
+        $this->http->respond('GET', self::SEARCH, $this->search_result([$this->express_paymentintent($paymentid, true)]));
+
+        $result = $this->service()->refund(7, 'local_shopping_cart', 'main', '1234', 10000, 'Cancelled', 'key-1');
+
+        $this->assertSame(refund_result::STATUS_DISPUTED, $result->status);
+        $this->assertSame(payment_repository::STATUS_DISPUTED, $this->payments->get($paymentid)->status);
+        $this->assertSame([], $this->http->requests_to('POST', self::REFUNDS));
+    }
+
+    /**
+     * Stripe does not find a payment of a recent open checkout yet: failed, so the caller retries; of an old one:
+     * never paid online.
+     */
+    public function test_open_checkout_without_payment(): void {
+        global $DB;
+        $paymentid = $this->open_express_payment();
+        $this->http->respond('GET', self::SEARCH, $this->search_result([]));
+
+        $recent = $this->service()->refund(7, 'local_shopping_cart', 'main', '1234', 10000, 'Cancelled', 'key-1');
+        $DB->set_field('local_stripeconnect_payment', 'timecreated', time() - 2 * DAYSECS, ['id' => $paymentid]);
+        $old = $this->service()->refund(7, 'local_shopping_cart', 'main', '1234', 10000, 'Cancelled', 'key-1');
+
+        $this->assertSame(refund_result::STATUS_FAILED, $recent->status);
+        $this->assertSame(refund_result::STATUS_NOTFOUND, $old->status);
+        $this->assertSame([], $this->http->requests_to('POST', self::REFUNDS));
+    }
+
+    /**
      * Values in the search query are escaped.
      */
     public function test_platform_search_escapes_values(): void {
@@ -410,7 +488,25 @@ final class refund_service_test extends \advanced_testcase {
      * @return int Payment row id
      */
     private function paid_express_payment(): int {
-        $id = $this->payments->create_open(
+        $id = $this->open_express_payment();
+        $this->payments->record_stripe_ids($id, [
+            'checkoutsessionid' => 'cs_test_1',
+            'paymentintentid' => 'pi_1',
+            'chargeid' => 'ch_1',
+            'transferid' => 'tr_1',
+            'applicationfeeid' => 'fee_1',
+        ]);
+        $this->payments->change_status($id, payment_repository::STATUS_SUCCEEDED);
+        return $id;
+    }
+
+    /**
+     * Creates an express checkout of payment account 7 for cart 1234 that no webhook completed yet.
+     *
+     * @return int Payment row id
+     */
+    private function open_express_payment(): int {
+        return $this->payments->create_open(
             7,
             'local_shopping_cart',
             'main',
@@ -422,15 +518,21 @@ final class refund_service_test extends \advanced_testcase {
             749,
             false
         );
-        $this->payments->record_stripe_ids($id, [
-            'checkoutsessionid' => 'cs_test_1',
-            'paymentintentid' => 'pi_1',
-            'chargeid' => 'ch_1',
-            'transferid' => 'tr_1',
-            'applicationfeeid' => 'fee_1',
-        ]);
-        $this->payments->change_status($id, payment_repository::STATUS_SUCCEEDED);
-        return $id;
+    }
+
+    /**
+     * Builds the paid PaymentIntent of an express checkout, as Stripe's search returns it.
+     *
+     * @param int $paymentid Payment row id in the metadata.
+     * @param bool $disputed Whether the charge is disputed.
+     * @return array
+     */
+    private function express_paymentintent(int $paymentid, bool $disputed = false): array {
+        $intent = $this->paymentintent('pi_1', 'ch_1', $disputed);
+        $intent['metadata'] = ['stripeconnect_paymentid' => (string)$paymentid, 'paymentaccountid' => '7'];
+        $intent['transfer_data'] = ['destination' => 'acct_1Provider'];
+        $intent['latest_charge'] += ['transfer' => 'tr_1', 'application_fee' => 'fee_1'];
+        return $intent;
     }
 
     /**

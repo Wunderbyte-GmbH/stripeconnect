@@ -205,6 +205,20 @@ final class refund_repository {
     }
 
     /**
+     * Amount pulled back from the connected account by the refunds of a payment; failed refunds do not count.
+     *
+     * @param int $paymentid Row of local_stripeconnect_payment.
+     * @return int Cents.
+     */
+    public function reversed_for_payment(int $paymentid): int {
+        global $DB;
+        return (int)$DB->get_field_sql(
+            'SELECT COALESCE(SUM(reversedamount), 0) FROM {' . self::TABLE . '} WHERE paymentid = :paymentid AND status <> :failed',
+            ['paymentid' => $paymentid, 'failed' => self::STATUS_FAILED]
+        );
+    }
+
+    /**
      * Refunds whose application fee refund is still to be made.
      *
      * @return stdClass[]
