@@ -140,6 +140,34 @@ final class transfer_reverser_test extends \advanced_testcase {
     }
 
     /**
+     * A missing transfer id is read from the charge once and stored; without answer or transfer it stays unknown.
+     */
+    public function test_transferid(): void {
+        global $DB;
+        $this->resetAfterTest();
+        $id = $DB->insert_record('local_stripeconnect_payment', (object)[
+            'paymentaccountid' => 7, 'component' => 'local_shopping_cart', 'paymentarea' => 'main', 'itemid' => '1',
+            'chargeid' => 'ch_1', 'mode' => 'express', 'connectedaccount' => 'acct_1', 'livemode' => 0, 'amount' => 2500,
+            'currency' => 'EUR', 'status' => 'succeeded', 'timecreated' => time(), 'timemodified' => time(),
+        ]);
+        $row = fn(): \stdClass => $DB->get_record('local_stripeconnect_payment', ['id' => $id]);
+
+        $this->http->respond('GET', '/v1/charges/ch_1', new \Stripe\Exception\ApiConnectionException('Down'));
+        $this->assertNull($this->reverser()->transferid($row()));
+        $this->http->respond('GET', '/v1/charges/ch_1', ['id' => 'ch_1', 'object' => 'charge', 'transfer' => null]);
+        $this->assertNull($this->reverser()->transferid($row()));
+        $this->http->respond('GET', '/v1/charges/ch_1', [
+            'id' => 'ch_1', 'object' => 'charge', 'transfer' => 'tr_1', 'application_fee' => 'fee_1',
+        ]);
+        $this->assertSame('tr_1', $this->reverser()->transferid($row()));
+        $this->assertSame(['tr_1', 'fee_1'], [$row()->transferid, $row()->applicationfeeid]);
+
+        $asked = count($this->http->requests_to('GET', '/v1/charges/ch_1'));
+        $this->assertSame('tr_1', $this->reverser()->transferid($row()));
+        $this->assertCount($asked, $this->http->requests_to('GET', '/v1/charges/ch_1'));
+    }
+
+    /**
      * Invalid arguments are refused before calling Stripe.
      *
      * @param string $transferid
@@ -180,6 +208,6 @@ final class transfer_reverser_test extends \advanced_testcase {
             'api_key' => 'sk_test_fake',
             'stripe_version' => stripe_helper::$apiversion,
         ]));
-        return new transfer_reverser($clients);
+        return new transfer_reverser($clients, new payment_repository());
     }
 }
