@@ -179,13 +179,14 @@ final class webhook_events_test extends \advanced_testcase {
             dispute_created::class => [
                 dispute_created::class,
                 'local_stripeconnect_payment',
-                $payment + ['disputeid' => 'du_1', 'amount' => 10000, 'reason' => 'fraudulent'],
+                $payment + ['disputeid' => 'du_1', 'amount' => 10000, 'reason' => 'fraudulent', 'status' => 'needs_response',
+                    'duedate' => 1800000000],
                 ['du_1', 'ch_1', 'fraudulent'],
             ],
             dispute_closed::class => [
                 dispute_closed::class,
                 'local_stripeconnect_payment',
-                $payment + ['disputeid' => 'du_1', 'amount' => 10000, 'status' => 'lost'],
+                $payment + ['disputeid' => 'du_1', 'amount' => 10000, 'status' => 'lost', 'fee' => 2000],
                 ['du_1', 'lost'],
             ],
             connected_account_updated::class => [

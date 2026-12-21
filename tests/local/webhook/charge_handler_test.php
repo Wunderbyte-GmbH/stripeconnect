@@ -172,6 +172,26 @@ final class charge_handler_test extends \advanced_testcase {
         $this->assertSame(10000, $events[0]->other['amount']);
         $this->assertSame('fraudulent', $events[0]->other['reason']);
         $this->assertSame('ch_1', $events[0]->other['chargeid']);
+        $this->assertSame('needs_response', $events[0]->other['status']);
+        $this->assertSame(1800000000, $events[0]->other['duedate']);
+    }
+
+    /**
+     * The closed event carries the fees Stripe kept: charged minus returned (#2651).
+     */
+    public function test_dispute_closed_carries_fees(): void {
+        $this->handler()->handle($this->event('evt_d1', 'charge.dispute.created', $this->dispute('needs_response')));
+        $this->http->respond('GET', self::CHARGE, $this->charge(0));
+        $sink = $this->redirectEvents();
+        $won = $this->dispute('won', [
+            ['object' => 'balance_transaction', 'amount' => -10000, 'fee' => 2000],
+            ['object' => 'balance_transaction', 'amount' => -2000, 'fee' => 2000],
+            ['object' => 'balance_transaction', 'amount' => 12000, 'fee' => -2000],
+        ]);
+
+        $this->handler()->handle($this->event('evt_d6', 'charge.dispute.closed', $won));
+
+        $this->assertSame(2000, $this->events_of($sink, dispute_closed::class)[0]->other['fee']);
     }
 
     /**
@@ -187,6 +207,7 @@ final class charge_handler_test extends \advanced_testcase {
         $this->assertSame(payment_repository::STATUS_DISPUTED, $this->payments->get($this->paymentid)->status);
         $events = $this->events_of($sink, dispute_closed::class);
         $this->assertSame('lost', $events[0]->other['status']);
+        $this->assertSame(0, $events[0]->other['fee']);
         $this->assertSame([], $this->http->requests_to('GET', self::CHARGE));
     }
 
@@ -422,9 +443,10 @@ final class charge_handler_test extends \advanced_testcase {
      * Builds a dispute over the charge.
      *
      * @param string $status Dispute status.
+     * @param array $transactions Balance transactions of the dispute.
      * @return array
      */
-    private function dispute(string $status): array {
+    private function dispute(string $status, array $transactions = []): array {
         return [
             'id' => 'du_1',
             'object' => 'dispute',
@@ -434,6 +456,8 @@ final class charge_handler_test extends \advanced_testcase {
             'currency' => 'eur',
             'reason' => 'fraudulent',
             'status' => $status,
+            'evidence_details' => ['due_by' => 1800000000],
+            'balance_transactions' => $transactions,
         ];
     }
 

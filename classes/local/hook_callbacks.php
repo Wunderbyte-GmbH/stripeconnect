@@ -36,6 +36,31 @@ final class hook_callbacks {
     }
 
     /**
+     * Blocks the cancellation of a cart purchase while its payment is disputed at the bank (#2651).
+     *
+     * Stripe refuses refunds of a disputed charge; the bank pays the customer back if the dispute is lost.
+     *
+     * @param \local_shopping_cart\hook\purchase_cancellable $hook
+     */
+    public static function purchase_cancellable(\local_shopping_cart\hook\purchase_cancellable $hook): void {
+        if ($hook->is_blocked()) {
+            return;
+        }
+        $payment = \core\di::get(payment_repository::class)->find_latest_checkout(
+            'local_shopping_cart',
+            'main',
+            (string)$hook->identifier
+        );
+        if (
+            $payment
+            && $payment->status === payment_repository::STATUS_DISPUTED
+            && (!$hook->paymentaccountid || (int)$payment->paymentaccountid === $hook->paymentaccountid)
+        ) {
+            $hook->block(get_string('error_canceldisputed', 'local_stripeconnect'));
+        }
+    }
+
+    /**
      * Pays a local_shopping_cart payment back through Stripe (#2637).
      *
      * Payments Stripe does not know (other gateways, cash) stay unanswered, so the cart has them paid back outside.

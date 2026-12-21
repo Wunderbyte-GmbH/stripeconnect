@@ -107,6 +107,8 @@ final class charge_handler implements event_handler {
                     'disputeid' => (string)$object->id,
                     'amount' => (int)$object->amount,
                     'reason' => (string)$object->reason,
+                    'status' => (string)$object->status,
+                    'duedate' => (int)($object->evidence_details->due_by ?? 0),
                 ]);
                 break;
 
@@ -119,6 +121,7 @@ final class charge_handler implements event_handler {
                     'disputeid' => (string)$object->id,
                     'amount' => (int)$object->amount,
                     'status' => (string)$object->status,
+                    'fee' => self::dispute_fee($object),
                 ]);
                 break;
         }
@@ -161,6 +164,22 @@ final class charge_handler implements event_handler {
             ])->trigger();
         }
         return event_store::STATUS_PROCESSED;
+    }
+
+    /**
+     * Fees Stripe kept for a dispute: the sum over its balance transactions (a won dispute returns some of them).
+     *
+     * @param StripeObject $dispute
+     * @return int Cents, never negative.
+     */
+    private static function dispute_fee(StripeObject $dispute): int {
+        $fee = 0;
+        foreach ($dispute->balance_transactions ?? [] as $transaction) {
+            if ($transaction instanceof StripeObject) {
+                $fee += (int)($transaction->fee ?? 0);
+            }
+        }
+        return max(0, $fee);
     }
 
     /**

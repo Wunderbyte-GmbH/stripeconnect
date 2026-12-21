@@ -24,6 +24,7 @@ namespace local_stripeconnect\event;
  *      - string disputeid: Stripe dispute (du_...)
  *      - int amount: disputed amount in cents
  *      - string status: Stripe dispute status: won, lost or warning_closed
+ *      - int fee: dispute fees Stripe kept in cents (net of fees returned on a won dispute)
  * }
  *
  * @package    local_stripeconnect
@@ -56,6 +57,6 @@ class dispute_closed extends payment_event {
      * @return string[]
      */
     protected static function event_other(): array {
-        return ['disputeid', 'amount', 'status'];
+        return ['disputeid', 'amount', 'status', 'fee'];
     }
 }

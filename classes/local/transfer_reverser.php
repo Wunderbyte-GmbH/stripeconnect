@@ -119,6 +119,72 @@ final class transfer_reverser {
     }
 
     /**
+     * Sends money from the platform to a connected account, e.g. the share reclaimed for a dispute that was won.
+     *
+     * The platform needs the amount in its available balance; otherwise Stripe refuses and the caller tries again.
+     *
+     * @param int $paymentaccountid Payment account whose keys are used.
+     * @param string $account Connected account (acct_...).
+     * @param int $amount Amount in cents.
+     * @param string $idempotencykey Key of the caller.
+     * @param array<string, string> $metadata Stored on the transfer.
+     * @return reversal_result Status, error and uncertainty; reversalid holds the id of the new transfer (tr_...).
+     * @throws \coding_exception For invalid arguments.
+     */
+    public function retransfer(
+        int $paymentaccountid,
+        string $account,
+        int $amount,
+        string $idempotencykey,
+        array $metadata = []
+    ): reversal_result {
+        if (!preg_match('/^acct_[A-Za-z0-9]+$/', $account)) {
+            throw new \coding_exception("Invalid connected account '{$account}'.");
+        }
+        if ($amount <= 0) {
+            throw new \coding_exception("Invalid transfer amount {$amount}.");
+        }
+        if ($idempotencykey === '') {
+            throw new \coding_exception('The idempotency key must not be empty.');
+        }
+        try {
+            $transfer = $this->clients->get_client($paymentaccountid)->transfers->create(
+                [
+                    'amount' => $amount,
+                    'currency' => strtolower(payout_service::CURRENCY),
+                    'destination' => $account,
+                    'metadata' => array_map('strval', $metadata),
+                ],
+                ['idempotency_key' => $idempotencykey]
+            );
+        } catch (ApiErrorException $e) {
+            return new reversal_result(
+                reversal_result::STATUS_FAILED,
+                error: $e->getMessage(),
+                errorcode: $e->getStripeCode(),
+                uncertain: (int)$e->getHttpStatus() === 0 || (int)$e->getHttpStatus() >= 500
+            );
+        }
+        return new reversal_result(reversal_result::STATUS_OK, (string)$transfer->id, (int)$transfer->amount);
+    }
+
+    /**
+     * How much of a transfer can still be pulled back: its amount minus what was reversed so far.
+     *
+     * @param int $paymentaccountid Payment account whose keys made the transfer.
+     * @param string $transferid Stripe transfer (tr_...).
+     * @return int|null Cents, null if Stripe did not answer.
+     */
+    public function transfer_left(int $paymentaccountid, string $transferid): ?int {
+        try {
+            $transfer = $this->clients->get_client($paymentaccountid)->transfers->retrieve($transferid);
+        } catch (ApiErrorException $e) {
+            return null;
+        }
+        return max(0, (int)$transfer->amount - (int)$transfer->amount_reversed);
+    }
+
+    /**
      * How much of a transfer was pulled back so far, also outside this plugin (e.g. in the Stripe Dashboard).
      *
      * @param int $paymentaccountid Payment account whose keys made the transfer.

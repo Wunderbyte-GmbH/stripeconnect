@@ -45,6 +45,7 @@ $string['col_paymentaccount'] = 'Payment account';
 $string['col_standardaccount'] = 'Own Stripe account';
 $string['col_state'] = 'State';
 $string['col_timemodified'] = 'Last change';
+$string['error_canceldisputed'] = 'This payment is being disputed at the bank. It can be cancelled and refunded once the dispute is closed. If the platform loses the dispute, the bank pays the customer back.';
 $string['error_checkoutunavailable'] = 'Payment for this offer is currently not possible. Please try again later or contact the provider.';
 $string['error_connectedaccountunavailable'] = 'The Stripe account {$a} could not be checked. Please try again later.';
 $string['error_expressaccountalreadyset'] = 'The Stripe Express account of payment account {$a} is already set. It can only be replaced with an explicit confirmation.';

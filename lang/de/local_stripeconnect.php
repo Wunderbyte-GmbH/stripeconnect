@@ -45,6 +45,7 @@ $string['col_paymentaccount'] = 'Zahlungskonto';
 $string['col_standardaccount'] = 'Eigenes Stripe-Konto';
 $string['col_state'] = 'Status';
 $string['col_timemodified'] = 'Letzte Änderung';
+$string['error_canceldisputed'] = 'Diese Zahlung wird gerade bei der Bank angefochten. Stornieren und Erstatten ist erst möglich, wenn die Anfechtung abgeschlossen ist. Verliert die Plattform die Anfechtung, bekommt der Kunde sein Geld von der Bank zurück.';
 $string['error_checkoutunavailable'] = 'Die Bezahlung dieses Angebots ist derzeit nicht möglich. Bitte versuchen Sie es später erneut oder wenden Sie sich an den Anbieter.';
 $string['error_connectedaccountunavailable'] = 'Das Stripe-Konto {$a} konnte nicht geprüft werden. Bitte später erneut versuchen.';
 $string['error_expressaccountalreadyset'] = 'Das Stripe-Express-Konto des Zahlungskontos {$a} ist bereits gesetzt. Es kann nur mit ausdrücklicher Bestätigung ersetzt werden.';

@@ -24,6 +24,8 @@ namespace local_stripeconnect\event;
  *      - string disputeid: Stripe dispute (du_...)
  *      - int amount: disputed amount in cents
  *      - string reason: Stripe dispute reason, e.g. fraudulent
+ *      - string status: Stripe dispute status; warning_* is an inquiry, no money was taken yet
+ *      - int duedate: deadline for evidence at Stripe (Unix time), 0 if none
  * }
  *
  * @package    local_stripeconnect
@@ -56,6 +58,6 @@ class dispute_created extends payment_event {
      * @return string[]
      */
     protected static function event_other(): array {
-        return ['disputeid', 'amount', 'reason'];
+        return ['disputeid', 'amount', 'reason', 'status', 'duedate'];
     }
 }

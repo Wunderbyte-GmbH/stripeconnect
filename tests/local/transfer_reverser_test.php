@@ -168,6 +168,54 @@ final class transfer_reverser_test extends \advanced_testcase {
     }
 
     /**
+     * Money goes from the platform to the connected account; a refusal is reported, a lost answer as uncertain (#2651).
+     */
+    public function test_retransfer(): void {
+        $this->http->respond('POST', '/v1/transfers', ['id' => 'tr_back', 'object' => 'transfer', 'amount' => 9459]);
+
+        $result = $this->reverser()->retransfer(7, 'acct_1', 9459, 'dispute-1-return-0', ['disputeid' => 'du_1']);
+
+        $this->assertSame(reversal_result::STATUS_OK, $result->status);
+        $this->assertSame('tr_back', $result->reversalid);
+        $request = $this->http->requests_to('POST', '/v1/transfers')[0];
+        $this->assertSame('acct_1', $request['params']['destination']);
+        $this->assertSame('eur', $request['params']['currency']);
+        $this->assertSame('du_1', $request['params']['metadata']['disputeid']);
+        $this->assertContains('Idempotency-Key: dispute-1-return-0', $request['headers']);
+
+        $this->http->respond('POST', '/v1/transfers', \Stripe\Exception\InvalidRequestException::factory(
+            'Insufficient funds',
+            400,
+            null,
+            null,
+            null,
+            'balance_insufficient'
+        ));
+        $refused = $this->reverser()->retransfer(7, 'acct_1', 9459, 'dispute-1-return-1');
+        $this->assertSame('balance_insufficient', $refused->errorcode);
+        $this->assertFalse($refused->uncertain);
+
+        $this->http->respond('POST', '/v1/transfers', new \Stripe\Exception\ApiConnectionException('Down'));
+        $this->assertTrue($this->reverser()->retransfer(7, 'acct_1', 9459, 'dispute-1-return-1')->uncertain);
+
+        $this->expectException(\coding_exception::class);
+        $this->reverser()->retransfer(7, 'ch_1', 9459, 'key');
+    }
+
+    /**
+     * What a transfer still holds; without answer it is unknown.
+     */
+    public function test_transfer_left(): void {
+        $this->http->respond('GET', '/v1/transfers/tr_1', [
+            'id' => 'tr_1', 'object' => 'transfer', 'amount' => 10000, 'amount_reversed' => 3000,
+        ]);
+        $this->assertSame(7000, $this->reverser()->transfer_left(7, 'tr_1'));
+
+        $this->http->respond('GET', '/v1/transfers/tr_1', new \Stripe\Exception\ApiConnectionException('Down'));
+        $this->assertNull($this->reverser()->transfer_left(7, 'tr_1'));
+    }
+
+    /**
      * Invalid arguments are refused before calling Stripe.
      *
      * @param string $transferid

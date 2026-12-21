@@ -151,6 +151,41 @@ final class hook_callbacks_test extends \advanced_testcase {
     }
 
     /**
+     * A disputed payment blocks the cancellation of its cart purchase; others are left alone (#2651).
+     */
+    public function test_purchase_cancellable_blocked_while_disputed(): void {
+        $this->resetAfterTest();
+        $payments = new payment_repository();
+        $id = $payments->create_open(
+            7,
+            'local_shopping_cart',
+            'main',
+            '5002',
+            account_settings::MODE_EXPRESS,
+            'acct_1',
+            2500,
+            'EUR',
+            300,
+            false
+        );
+        $payments->change_status($id, payment_repository::STATUS_SUCCEEDED);
+        $ask = function (int $accountid, int $identifier): \local_shopping_cart\hook\purchase_cancellable {
+            $hook = new \local_shopping_cart\hook\purchase_cancellable($accountid, $identifier);
+            \core\di::get(\core\hook\manager::class)->dispatch($hook);
+            return $hook;
+        };
+
+        $this->assertFalse($ask(7, 5002)->is_blocked());
+
+        $payments->change_status($id, payment_repository::STATUS_DISPUTED);
+        $this->assertTrue($ask(7, 5002)->is_blocked());
+        $this->assertTrue($ask(0, 5002)->is_blocked(), 'without known account');
+        $this->assertSame(get_string('error_canceldisputed', 'local_stripeconnect'), $ask(7, 5002)->get_message());
+        $this->assertFalse($ask(8, 5002)->is_blocked(), 'other payment account');
+        $this->assertFalse($ask(7, 5003)->is_blocked(), 'other purchase');
+    }
+
+    /**
      * Payment accounts without Stripe keys leave the refund unanswered, so the cart has it paid back outside.
      */
     public function test_gateway_refund_unanswered_without_stripe(): void {

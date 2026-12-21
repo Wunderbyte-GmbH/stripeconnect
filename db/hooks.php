@@ -34,4 +34,9 @@ $callbacks = [
         'hook' => 'local_shopping_cart\\hook\\gateway_refund',
         'callback' => [\local_stripeconnect\local\hook_callbacks::class, 'gateway_refund'],
     ],
+    [
+        // Only dispatched where local_shopping_cart is installed (#2651).
+        'hook' => 'local_shopping_cart\\hook\\purchase_cancellable',
+        'callback' => [\local_stripeconnect\local\hook_callbacks::class, 'purchase_cancellable'],
+    ],
 ];
